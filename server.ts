@@ -1207,6 +1207,8 @@ async function startServer() {
     app.use((req, _res, next) => {
       if (req.path === '/manifest.json') {
         req.url = '/manifest.webmanifest';
+      } else if (req.path === '/sw.js') {
+        req.url = '/dev-sw.js?dev-sw';
       }
       next();
     });

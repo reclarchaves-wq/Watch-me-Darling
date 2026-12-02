@@ -20,7 +20,9 @@ export default defineConfig(() => {
           'apple-touch-icon-152x152.png',
           'pwa-maskable-192x192.png',
           'screenshot-wide.png',
+          'screenshot-wide-couple.png',
           'screenshot-mobile.png',
+          'screenshot-mobile-video.png',
           'android-twa-manifest.json',
         ],
         manifest: {
@@ -28,7 +30,7 @@ export default defineConfig(() => {
           name: 'Watch me Darling — 18+ Watch & Audio',
           short_name: 'Darling 18+',
           description:
-            'Strictly 18+ adults-only companion by Reclar Chaves for PC, Android PC, iPad (iOS 10.0+), iPhone, and Android Phone turning music and video into smartwatch vibration pulses.',
+            'Strictly 18+ adults-only companion by Reclar Chaves (reclarchaves@gmail.com) for PC, Android PC, iPad (iOS 10.0+), iPhone & Android Phone. Splits wireless earbuds for private music/video audio ONLY and your smartwatch (S9 Ultra, WearOS & QR-linked watches) for silent vibration pulses ONLY across Solo, Couple Remote Touch, and Unlimited Video modes.',
           lang: 'en',
           dir: 'ltr',
           theme_color: '#0D0C0F',
@@ -40,10 +42,16 @@ export default defineConfig(() => {
           scope: '/',
           categories: ['lifestyle', 'entertainment', 'music'],
           prefer_related_applications: false,
+          related_applications: [],
           handle_links: 'preferred',
           edge_side_panel: {
             preferred_width: 480,
           },
+          scope_extensions: [
+            {
+              origin: 'https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app',
+            },
+          ],
           author: 'Reclar Chaves <reclarchaves@gmail.com>',
           publisher: 'Reclar Chaves',
           developer: {
@@ -69,6 +77,18 @@ export default defineConfig(() => {
               url: 'url',
             },
           },
+          file_handlers: [
+            {
+              action: '/?mode=video',
+              accept: {
+                'video/mp4': ['.mp4', '.m4v'],
+                'video/webm': ['.webm'],
+                'audio/mpeg': ['.mp3'],
+                'audio/wav': ['.wav'],
+                'audio/ogg': ['.ogg'],
+              },
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -107,14 +127,28 @@ export default defineConfig(() => {
               sizes: '1280x720',
               type: 'image/png',
               form_factor: 'wide',
-              label: 'Watch me Darling desktop dual-channel audio & smartwatch haptic studio',
+              label: 'Watch me Darling Solo Music & Pulse with Dual-Channel Earbud Audio vs. Smartwatch Vibration',
+            },
+            {
+              src: '/screenshot-wide-couple.png',
+              sizes: '1280x720',
+              type: 'image/png',
+              form_factor: 'wide',
+              label: 'Watch me Darling Couple Remote XY Touchpad, Private Partner Chat & QR Bridge',
             },
             {
               src: '/screenshot-mobile.png',
-              sizes: '540x960',
+              sizes: '720x1280',
               type: 'image/png',
               form_factor: 'narrow',
-              label: 'Watch me Darling mobile smartwatch vibration & earbud music controller',
+              label: 'Watch me Darling Mobile Smartwatch Vibration Visualizer & Auto-Sync S9 Ultra',
+            },
+            {
+              src: '/screenshot-mobile-video.png',
+              sizes: '720x1280',
+              type: 'image/png',
+              form_factor: 'narrow',
+              label: 'Watch me Darling Unlimited Device Video Mode with Earbud Audio & Latency Sync',
             },
           ],
           shortcuts: [

@@ -15,6 +15,12 @@
   "maskableIconUrl": "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/pwa-maskable-512x512.png",
   "webManifestUrl": "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/manifest.webmanifest",
   "fullScopeUrl": "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/",
+  "screenshots": [
+    "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/screenshot-wide.png",
+    "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/screenshot-wide-couple.png",
+    "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/screenshot-mobile.png",
+    "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/screenshot-mobile-video.png"
+  ],
   "shortcuts": [
     {
       "name": "Solo Music & Pulse",
