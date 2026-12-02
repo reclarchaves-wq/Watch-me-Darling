@@ -8,18 +8,24 @@ export interface PlatformEditionMeta {
   distribution: string;
   hapticPath: string;
   earbudPath: string;
+  whyChoose: string[];
   installSteps: string[];
 }
 
 export const PLATFORM_EDITIONS: PlatformEditionMeta[] = [
   {
     id: 'pc',
-    label: 'PC Edition',
+    label: 'PC Edition (PWA)',
     shortLabel: 'PC',
     osSpec: 'Windows 10/11 · macOS · Linux Desktop',
-    distribution: 'Installable Desktop App (Chrome / Edge PWA)',
+    distribution: 'Installable Desktop PWA (Chrome / Edge)',
     hapticPath: 'Web Bluetooth GATT smartwatch direct link (Vibration Only)',
-    earbudPath: 'Desktop USB/Bluetooth stereo audio sink routing',
+    earbudPath: 'Desktop USB / Bluetooth stereo audio sink routing',
+    whyChoose: [
+      'Standalone distraction-free desktop window pinned to your Taskbar or Dock (~2 MB footprint).',
+      'Full Chrome/Edge selectAudioOutput() routing keeps music in earbuds while isolating your watch.',
+      'Direct Web Bluetooth GATT + instant QR watch sync and offline Service Worker speed.',
+    ],
     installSteps: [
       'Click "Install PC App" below (or the install icon in Chrome/Edge address bar).',
       'Pin Watch me Darling (18+) to your Taskbar or Dock for standalone window mode.',
@@ -28,15 +34,20 @@ export const PLATFORM_EDITIONS: PlatformEditionMeta[] = [
   },
   {
     id: 'android-pc',
-    label: 'Android PC',
+    label: 'Android PC (PWA / APK)',
     shortLabel: 'And-PC',
     osSpec: 'Chromebook · Windows WSA · Android Desktop / DeX',
-    distribution: 'Installable Android Desktop WebAPK + TWA Manifest',
+    distribution: 'Installable Android Desktop WebAPK + APK Ready',
     hapticPath: 'BLE GATT Smartwatch + Android Desk Haptic Bridge',
     earbudPath: 'A2DP Bluetooth / USB-C Earbud audio output',
+    whyChoose: [
+      'Runs smoothly in horizontal widescreen mode on Chromebook, Samsung DeX, or Android tablets.',
+      'Side-by-side cinema & remote couple touchpad stays responsive with adaptive grid layout.',
+      'Choose instant WebAPK install or sideload the native Android APK for hardware permissions.',
+    ],
     installSteps: [
       'Click "Install Android PC App" to add Watch me Darling (18+) to your Chromebook or DeX app drawer.',
-      'Pair your smartwatch via BLE GATT for silent wrist pulses.',
+      'Pair your smartwatch via BLE GATT or Auto Sync S9 Ultra for silent wrist pulses.',
       'Keep wireless earbuds connected for music, voice, and video sound.',
     ],
   },
@@ -45,9 +56,14 @@ export const PLATFORM_EDITIONS: PlatformEditionMeta[] = [
     label: 'Apple iPad (iOS 10.0+)',
     shortLabel: 'iPad 10+',
     osSpec: 'Apple iPad · iOS 10.0 through iPadOS 18',
-    distribution: 'Safari Standalone Home Screen App (152px iPad Icon)',
-    hapticPath: 'Partner Room Sync + CoreHaptics / BLE Companion Bridge',
+    distribution: 'Safari Standalone Home Screen WebApp (152px iPad Icon)',
+    hapticPath: 'Partner Room Sync + QR Watch Link / BLE Companion Bridge',
     earbudPath: 'AirPods / MFi Audio Output via iPad WebAudio',
+    whyChoose: [
+      'Works on Apple iPad from iOS 10.0 to iPadOS 18 without needing TestFlight or App Store approval.',
+      'Expansive landscape split layout puts the live XY Couple Touchpad or Video Player beside your wrist telemetry.',
+      'Zero Apple App Store commission on the ₱250 lifetime pass while keeping crisp AirPods stereo isolation.',
+    ],
     installSteps: [
       'Open this page in Apple Safari on your iPad (iOS 10.0 or newer).',
       'Tap the Share icon (square with upward arrow) at the top-right toolbar.',
@@ -56,12 +72,17 @@ export const PLATFORM_EDITIONS: PlatformEditionMeta[] = [
   },
   {
     id: 'iphone',
-    label: 'iPhone (iOS)',
+    label: 'iPhone (Apple iOS)',
     shortLabel: 'iPhone',
     osSpec: 'Apple iPhone · iOS 10.0 – iOS 18 Safari',
-    distribution: 'Safari Standalone Home Screen App (180px Icon)',
-    hapticPath: 'Wrist Pulse Telemetry + Companion BLE / WebSocket Bridge',
+    distribution: 'Safari Standalone Home Screen WebApp (180px Icon)',
+    hapticPath: 'Wrist Pulse Telemetry + QR Watch / Companion Bridge',
     earbudPath: 'AirPods / Lightning / USB-C Earbuds Exclusive Audio',
+    whyChoose: [
+      'Launches full-screen from your iPhone Home Screen with zero Safari bars or App Store gatekeeping.',
+      'Pairs effortlessly with AirPods for private music/video audio while syncing silent wrist pulses via QR or companion watch.',
+      'Fast offline-ready shell, instant silent updates, and portrait/landscape adaptive controls.',
+    ],
     installSteps: [
       'Open this page in Apple Safari on your iPhone.',
       'Tap the Share button at the bottom of Safari.',
@@ -72,10 +93,15 @@ export const PLATFORM_EDITIONS: PlatformEditionMeta[] = [
     id: 'android-phone',
     label: 'Android Phone / APK',
     shortLabel: 'Android',
-    osSpec: 'Android 7.0+ (API 24+) · WearOS & Generic BLE Watches',
-    distribution: '1-Tap Chrome WebAPK + Android APK (TWA) Manifest',
+    osSpec: 'Android 7.0+ (API 24+) · S9 Ultra, WearOS & BLE Watches',
+    distribution: 'Direct Android APK + Android Studio Project + WebAPK',
     hapticPath: 'BLE Smartwatch Vibration + Native Android navigator.vibrate',
     earbudPath: 'Bluetooth Earbuds A2DP Exclusive Audio Output',
+    whyChoose: [
+      'Native Android APK grants direct Bluetooth, Camera QR, Microphone, and Hardware Vibration permissions in one package.',
+      'Includes Vertical & Horizontal orientation lock bridge and Auto-Sync S9 Ultra even while Laxasfit/HiWatch Pro stays connected.',
+      'Prefer lightweight? Install as a 2 MB Chrome WebAPK with automatic background updates and zero APK updates needed.',
+    ],
     installSteps: [
       'Tap "Download Debug APK (.apk)" below to install Watch me Darling (18+) directly on Android 7.0+ phones, or use "Install App (WebAPK)".',
       'Enable "Install unknown apps" if prompted when opening watch-me-darling-debug.apk on your Android device.',

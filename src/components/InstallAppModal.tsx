@@ -177,6 +177,20 @@ export function InstallAppModal({
             </div>
           </div>
 
+          <div className="mt-4 rounded-xl border border-white/[0.06] bg-[#16141A] p-3.5">
+            <div className="text-[11px] font-semibold text-[#E8C5A5]">
+              Why Install {edition.label}
+            </div>
+            <ul className="mt-2 space-y-1.5 text-xs text-[#D3CDD9]">
+              {edition.whyChoose.map((reason) => (
+                <li key={reason} className="flex items-start gap-2">
+                  <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E85D75]" />
+                  <span className="leading-relaxed">{reason}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
           <ol className="mt-4 space-y-2 border-t border-white/[0.06] pt-4 text-xs text-[#D3CDD9]">
             {edition.installSteps.map((step, idx) => (
               <li key={step} className="flex items-start gap-2.5">
@@ -296,6 +310,37 @@ export function InstallAppModal({
           {installFeedback && (
             <p className="mt-2 text-xs text-[#E8C5A5]">{installFeedback}</p>
           )}
+        </div>
+
+        {/* Detailed App Description & PWA vs APK vs Apple Comparison */}
+        <div className="mt-5 rounded-2xl border border-white/[0.08] bg-[#0D0C0F] p-5">
+          <div className="text-xs font-semibold text-[#E8C5A5]">
+            About Watch me Darling (18+) · Why Install PWA, Android APK, or Apple Edition
+          </div>
+          <p className="mt-2 text-xs leading-relaxed text-[#C7C0CE]">
+            Watch me Darling splits your sensory hardware into two dedicated channels: wireless earbuds handle private stereo music, voice, and unlimited local video audio only, while your smartwatch (including S9 Ultra, WearOS, and QR-linked watches even while already paired to Laxasfit/HiWatch Pro) receives silent vibration pulses—whether you are enjoying Solo soundscapes or connected live to a partner across any distance.
+          </p>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-white/[0.06] bg-[#16141A] p-3.5">
+              <div className="text-xs font-semibold text-[#F5F2EE]">PWA App Advantages</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#A099A8]">
+                ~2 MB instant install on PC, Android PC, and phones with zero store wait, automatic silent updates, offline shell cache, and desktop earbud sink control.
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/[0.06] bg-[#16141A] p-3.5">
+              <div className="text-xs font-semibold text-[#F5F2EE]">Android APK Advantages</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#A099A8]">
+                Native Bluetooth, Camera QR, Mic &amp; Hardware Vibration permissions, Vertical &amp; Horizontal orientation lock bridge, and smooth Auto-Sync S9 Ultra continuity.
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/[0.06] bg-[#16141A] p-3.5">
+              <div className="text-xs font-semibold text-[#F5F2EE]">Apple (iPhone &amp; iPad)</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#A099A8]">
+                Safari Home Screen WebApp for iOS 10.0–iPadOS 18 with zero App Store gatekeeping or 30% fees, crisp AirPods audio isolation, and widescreen iPad split controls.
+              </p>
+            </div>
+          </div>
         </div>
       </div>
     </div>
