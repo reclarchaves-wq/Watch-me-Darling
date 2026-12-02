@@ -5,7 +5,9 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -141,6 +143,11 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+    }
+
+    @Override
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
@@ -150,6 +157,19 @@ public class MainActivity extends Activity {
     }
 
     private class AndroidDarlingBridge {
+        @JavascriptInterface
+        public void setOrientation(final String mode) {
+            runOnUiThread(() -> {
+                if ("vertical".equalsIgnoreCase(mode) || "portrait".equalsIgnoreCase(mode)) {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+                } else if ("horizontal".equalsIgnoreCase(mode) || "landscape".equalsIgnoreCase(mode)) {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                } else {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+                }
+            });
+        }
+
         @JavascriptInterface
         @SuppressWarnings("deprecation")
         public void vibrate(int durationMs) {

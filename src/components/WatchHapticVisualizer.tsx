@@ -4,6 +4,7 @@ import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import type {
   EarbudDeviceState,
   HapticFrame,
+  OrientationMode,
   PlatformType,
   WatchDeviceState,
 } from '../types.ts';
@@ -15,6 +16,8 @@ interface WatchHapticVisualizerProps {
   earbud: EarbudDeviceState;
   platform: PlatformType;
   onChangePlatform: (p: PlatformType) => void;
+  orientationMode: OrientationMode;
+  onChangeOrientationMode: (mode: OrientationMode) => void;
   watchIntensityScale: number;
   onChangeWatchIntensity: (val: number) => void;
   earbudVolume: number;
@@ -34,6 +37,8 @@ export function WatchHapticVisualizer({
   earbud,
   platform,
   onChangePlatform,
+  orientationMode,
+  onChangeOrientationMode,
   watchIntensityScale,
   onChangeWatchIntensity,
   earbudVolume,
@@ -126,10 +131,39 @@ export function WatchHapticVisualizer({
             </button>
           ))}
         </div>
+
+        {/* Vertical / Horizontal Orientation Mode Switcher */}
+        <div className="mt-2.5 flex items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-[#A099A8] whitespace-nowrap">
+            Screen Mode
+          </span>
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.06] bg-[#0D0C0F] p-0.5">
+            {(
+              [
+                { id: 'auto', label: 'Auto' },
+                { id: 'vertical', label: 'Vertical' },
+                { id: 'horizontal', label: 'Horizontal' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onChangeOrientationMode(opt.id)}
+                className={`rounded-lg px-2.5 py-1 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  orientationMode === opt.id
+                    ? 'bg-[#E85D75] text-white'
+                    : 'text-[#8F8898] hover:text-[#F5F2EE]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Circular Smartwatch Tactile Dial */}
-      <div className="my-6 flex flex-col items-center">
+      <div className="my-6 landscape:my-4 flex flex-col items-center">
         <div className="relative flex h-44 w-44 items-center justify-center">
           <div
             className="absolute inset-0 rounded-full border border-[#E85D75]/50 transition-transform duration-75 will-change-transform"

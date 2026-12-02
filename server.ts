@@ -1145,6 +1145,10 @@ async function startServer() {
     IS_PROD && fs.existsSync(path.resolve(__dirname, 'dist/downloads')) ? 'dist/downloads' : 'public/downloads'
   );
   const debugApkPath = path.resolve(downloadsBaseDir, 'watch-me-darling-debug.apk');
+  const androidStudioZipPath = path.resolve(
+    downloadsBaseDir,
+    'watch-me-darling-android-studio.zip'
+  );
 
   app.get('/downloads/watch-me-darling-debug.apk', (_req, res) => {
     if (
@@ -1159,6 +1163,33 @@ async function startServer() {
     return res.sendFile(debugApkPath);
   });
 
+  app.get('/downloads/watch-me-darling-android-studio.zip', (_req, res) => {
+    if (
+      !androidStudioZipPath.startsWith(downloadsBaseDir + path.sep) ||
+      !fs.existsSync(androidStudioZipPath)
+    ) {
+      return res.status(404).json({ error: 'Android Studio project zip not found.' });
+    }
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="watch-me-darling-android-studio.zip"'
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    return res.sendFile(androidStudioZipPath);
+  });
+
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    const prodAssetLinks = path.resolve(__dirname, 'dist/.well-known/assetlinks.json');
+    const devAssetLinks = path.resolve(__dirname, 'public/.well-known/assetlinks.json');
+    const targetPath = IS_PROD && fs.existsSync(prodAssetLinks) ? prodAssetLinks : devAssetLinks;
+    if (!fs.existsSync(targetPath)) {
+      return res.status(404).json([]);
+    }
+    res.setHeader('Content-Type', 'application/json');
+    return res.sendFile(targetPath);
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1169,7 +1200,15 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
+      app.use(
+        express.static(distDir, {
+          setHeaders(res, filePath) {
+            if (filePath.endsWith('.webmanifest')) {
+              res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            }
+          },
+        })
+      );
       app.get('*', (_req, res) => {
         res.sendFile(path.join(distDir, 'index.html'));
       });

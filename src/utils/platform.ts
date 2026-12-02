@@ -1,4 +1,4 @@
-import type { PlatformType } from '../types.ts';
+import type { OrientationMode, PlatformType } from '../types.ts';
 
 export interface PlatformEditionMeta {
   id: PlatformType;
@@ -119,4 +119,39 @@ export function generateClientId(prefix = 'id'): string {
   const rand = Math.random().toString(16).slice(2, 10);
   const ts = Date.now().toString(16);
   return `${prefix}-${ts}-${rand}`;
+}
+
+export async function applyAndroidOrientation(mode: OrientationMode): Promise<void> {
+  if (typeof window === 'undefined') return;
+
+  const winWithBridge = window as Window & {
+    AndroidDarlingBridge?: { setOrientation?: (m: string) => void };
+  };
+  if (typeof winWithBridge.AndroidDarlingBridge?.setOrientation === 'function') {
+    try {
+      winWithBridge.AndroidDarlingBridge.setOrientation(mode);
+    } catch {
+      // Ignore bridge error
+    }
+  }
+
+  const orientation = typeof screen !== 'undefined'
+    ? (screen.orientation as ScreenOrientation & {
+        lock?: (o: 'portrait-primary' | 'landscape-primary') => Promise<void>;
+        unlock?: () => void;
+      })
+    : undefined;
+
+  if (!orientation) return;
+  try {
+    if (mode === 'vertical' && typeof orientation.lock === 'function') {
+      await orientation.lock('portrait-primary');
+    } else if (mode === 'horizontal' && typeof orientation.lock === 'function') {
+      await orientation.lock('landscape-primary');
+    } else if (mode === 'auto' && typeof orientation.unlock === 'function') {
+      orientation.unlock();
+    }
+  } catch {
+    // Browser outside fullscreen/PWA ignores lock(), while CSS/React layout mode still applies cleanly
+  }
 }

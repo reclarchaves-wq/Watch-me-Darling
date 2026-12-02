@@ -2,6 +2,8 @@ export type AppMode = 'solo' | 'control' | 'video' | 'chats' | 'membership';
 
 export type PlatformType = 'pc' | 'android-pc' | 'ipad' | 'iphone' | 'android-phone';
 
+export type OrientationMode = 'auto' | 'vertical' | 'horizontal';
+
 export type ConversionCurve =
   | 'sub-bass'
   | 'heartbeat'

@@ -12,10 +12,15 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        manifestFilename: 'manifest.webmanifest',
         includeAssets: [
           'icon.svg',
+          'favicon.ico',
           'apple-touch-icon.png',
           'apple-touch-icon-152x152.png',
+          'pwa-maskable-192x192.png',
+          'screenshot-wide.png',
+          'screenshot-mobile.png',
           'android-twa-manifest.json',
         ],
         manifest: {
@@ -24,11 +29,20 @@ export default defineConfig(() => {
           short_name: 'Darling 18+',
           description:
             'Strictly 18+ adults-only companion for PC, Android PC, iPad (iOS 10.0+), iPhone, and Android Phone turning music and video into smartwatch vibration pulses.',
+          lang: 'en',
+          dir: 'ltr',
           theme_color: '#0D0C0F',
           background_color: '#0D0C0F',
           display: 'standalone',
+          display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
+          orientation: 'any',
           start_url: '/',
           scope: '/',
+          categories: ['lifestyle', 'entertainment', 'music'],
+          prefer_related_applications: false,
+          launch_handler: {
+            client_mode: 'focus-existing',
+          },
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -43,15 +57,71 @@ export default defineConfig(() => {
               purpose: 'any',
             },
             {
+              src: '/pwa-maskable-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
+            {
               src: '/pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
             },
+            {
+              src: '/icon.svg',
+              sizes: 'any',
+              type: 'image/svg+xml',
+              purpose: 'any',
+            },
+          ],
+          screenshots: [
+            {
+              src: '/screenshot-wide.png',
+              sizes: '1280x720',
+              type: 'image/png',
+              form_factor: 'wide',
+              label: 'Watch me Darling desktop dual-channel audio & smartwatch haptic studio',
+            },
+            {
+              src: '/screenshot-mobile.png',
+              sizes: '540x960',
+              type: 'image/png',
+              form_factor: 'narrow',
+              label: 'Watch me Darling mobile smartwatch vibration & earbud music controller',
+            },
+          ],
+          shortcuts: [
+            {
+              name: 'Solo Music & Pulse',
+              short_name: 'Solo Music',
+              description: 'Play music in earbuds while your smartwatch vibrates',
+              url: '/?mode=solo',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Couple Remote Touch',
+              short_name: 'Couple',
+              description: 'Control your partner smartwatch remotely',
+              url: '/?mode=control',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Device Video Mode',
+              short_name: 'Video',
+              description: 'Watch local device videos with earbud audio and watch vibration',
+              url: '/?mode=video',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
           ],
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/downloads\//, /^\/\.well-known\//],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
             {

@@ -40,7 +40,11 @@ import {
   loadVerifiedUserProfile,
   type VerifiedAccountProfile,
 } from './firebase.ts';
-import { detectInitialPlatform, generateClientId } from './utils/platform.ts';
+import {
+  applyAndroidOrientation,
+  detectInitialPlatform,
+  generateClientId,
+} from './utils/platform.ts';
 import type {
   AddOnId,
   AddOnPackage,
@@ -48,6 +52,7 @@ import type {
   ConversionCurve,
   EarbudDeviceState,
   HapticFrame,
+  OrientationMode,
   PartnerMember,
   PlanTierId,
   PlatformType,
@@ -147,9 +152,49 @@ export default function App() {
 
   const [activeMode, setActiveMode] = useState<AppMode>(initialBoot.mode);
   const [platform, setPlatform] = useState<PlatformType>(detectInitialPlatform);
+  const [orientationMode, setOrientationMode] = useState<OrientationMode>(() => {
+    if (typeof window === 'undefined') return 'auto';
+    try {
+      const saved = window.localStorage.getItem('wmd_orientation_mode');
+      if (saved === 'vertical' || saved === 'horizontal' || saved === 'auto') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return 'auto';
+  });
+  const [isLandscapeViewport, setIsLandscapeViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth > window.innerHeight;
+  });
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const updateOrientation = () => {
+      setIsLandscapeViewport(window.innerWidth > window.innerHeight);
+    };
+    updateOrientation();
+    window.addEventListener('resize', updateOrientation);
+    window.addEventListener('orientationchange', updateOrientation);
+    return () => {
+      window.removeEventListener('resize', updateOrientation);
+      window.removeEventListener('orientationchange', updateOrientation);
+    };
+  }, []);
+
+  const handleChangeOrientationMode = useCallback((nextMode: OrientationMode) => {
+    setOrientationMode(nextMode);
+    try {
+      window.localStorage.setItem('wmd_orientation_mode', nextMode);
+    } catch {
+      // Ignore storage error
+    }
+    void applyAndroidOrientation(nextMode);
+  }, []);
 
   const handleConfirm18Plus = useCallback(() => {
     setAgeVerified18Plus(true);
@@ -830,9 +875,16 @@ export default function App() {
   const isAccountVerified = Boolean(firebaseUser && isUserContactVerified(firebaseUser));
   const needsMandatoryAuth =
     ageVerified18Plus && watchOnboardingDone && authReady && !isAccountVerified;
+  const useHorizontalGrid =
+    orientationMode === 'horizontal' ||
+    (orientationMode === 'auto' && isLandscapeViewport);
+  const useVerticalGrid = orientationMode === 'vertical';
 
   return (
-    <div className="min-h-screen bg-[#0D0C0F] text-[#F5F2EE] pb-24 md:pb-12">
+    <div
+      data-orientation-mode={orientationMode}
+      className="min-h-screen bg-[#0D0C0F] text-[#F5F2EE] pb-24 landscape:pb-16 md:pb-12"
+    >
       <TopBar
         activeMode={activeMode}
         onSelectMode={setActiveMode}
@@ -859,9 +911,25 @@ export default function App() {
           onOpenInstall={() => setInstallOpen(true)}
         />
 
-        <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
+        <div
+          className={`grid gap-6 items-start ${
+            useVerticalGrid
+              ? 'grid-cols-1'
+              : useHorizontalGrid
+              ? 'grid-cols-12'
+              : 'grid-cols-1 landscape:grid-cols-12 lg:grid-cols-12'
+          }`}
+        >
           {/* Primary Active Mode Workspace */}
-          <div className="lg:col-span-8">
+          <div
+            className={
+              useVerticalGrid
+                ? ''
+                : useHorizontalGrid
+                ? 'col-span-7 lg:col-span-8'
+                : 'landscape:col-span-7 lg:col-span-8'
+            }
+          >
             {activeMode === 'solo' && (
               <SoloModeView
                 frame={frame}
@@ -974,13 +1042,23 @@ export default function App() {
           </div>
 
           {/* Persistent Smartwatch + Earbuds Dual-Link Telemetry Sidebar */}
-          <div className="lg:col-span-4 lg:sticky lg:top-24">
+          <div
+            className={
+              useVerticalGrid
+                ? ''
+                : useHorizontalGrid
+                ? 'col-span-5 sticky top-20 lg:col-span-4 lg:top-24'
+                : 'landscape:col-span-5 landscape:sticky landscape:top-20 lg:col-span-4 lg:sticky lg:top-24'
+            }
+          >
             <WatchHapticVisualizer
               frame={frame}
               watch={watch}
               earbud={earbud}
               platform={platform}
               onChangePlatform={setPlatform}
+              orientationMode={orientationMode}
+              onChangeOrientationMode={handleChangeOrientationMode}
               watchIntensityScale={watchIntensityScale}
               onChangeWatchIntensity={handleChangeWatchIntensity}
               earbudVolume={earbudVolume}

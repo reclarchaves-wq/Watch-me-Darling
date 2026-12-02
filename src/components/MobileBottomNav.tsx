@@ -18,9 +18,9 @@ export function MobileBottomNav({ activeMode, onSelectMode }: MobileBottomNavPro
   return (
     <nav
       aria-label="Mobile navigation"
-      className="fixed bottom-0 left-0 right-0 z-40 border-t border-white/[0.08] bg-[#0D0C0F]/95 backdrop-blur-md md:hidden"
+      className="fixed bottom-0 left-0 right-0 z-40 border-t border-white/[0.08] bg-[#0D0C0F]/95 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-md md:hidden"
     >
-      <div className="grid grid-cols-5 h-16 items-center px-1">
+      <div className="grid grid-cols-5 h-16 landscape:h-12 items-center px-1">
         {MOBILE_TABS.map(({ id, label, Icon }) => {
           const isActive = activeMode === id;
           return (

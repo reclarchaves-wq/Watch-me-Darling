@@ -1,5 +1,7 @@
 import {
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   FileCode2,
   Laptop,
@@ -49,10 +51,25 @@ export function InstallAppModal({
   const { isInstallable, isInstalled, install } = usePWAInstall();
   const [activeTab, setActiveTab] = useState<PlatformType>(selectedPlatform);
   const [installFeedback, setInstallFeedback] = useState<string | null>(null);
+  const [copiedPwaUrl, setCopiedPwaUrl] = useState(false);
 
   if (!open) return null;
 
   const edition = getPlatformMeta(activeTab);
+
+  const handleCopyPwaBuilderUrl = async () => {
+    try {
+      const url = typeof window !== 'undefined' ? window.location.origin : '';
+      await navigator.clipboard.writeText(url);
+      setCopiedPwaUrl(true);
+      setInstallFeedback(
+        `Copied ${url} — paste this into PWABuilder.com to package Android AAB/APK, Windows MSIX, or iOS store builds.`
+      );
+      setTimeout(() => setCopiedPwaUrl(false), 2200);
+    } catch {
+      setInstallFeedback('Copy your browser address bar URL and paste it into PWABuilder.com.');
+    }
+  };
 
   const handleTriggerInstall = async () => {
     if (!ageVerified18Plus) {
@@ -228,6 +245,14 @@ export function InstallAppModal({
                   <span>Download Debug APK (.apk)</span>
                 </a>
                 <a
+                  href="/downloads/watch-me-darling-android-studio.zip"
+                  download="watch-me-darling-android-studio.zip"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#E8C5A5]/45 bg-[#1B1721] px-4 py-2 text-xs font-semibold text-[#F5F2EE] hover:bg-[#251F2D]"
+                >
+                  <FileCode2 className="h-4 w-4 text-[#E8C5A5]" />
+                  <span>Android Studio Project (.zip)</span>
+                </a>
+                <a
                   href="/android-twa-manifest.json"
                   download="watch-me-darling-android-twa-manifest.json"
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-[#16141A] px-4 py-2 text-xs font-medium text-[#E8C5A5] hover:bg-[#221D28]"
@@ -236,6 +261,21 @@ export function InstallAppModal({
                   <span>APK TWA Manifest</span>
                 </a>
               </>
+            )}
+
+            {ageVerified18Plus && (
+              <button
+                type="button"
+                onClick={() => void handleCopyPwaBuilderUrl()}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-[#16141A] px-4 py-2 text-xs font-medium text-[#F5F2EE] hover:bg-[#221D28] cursor-pointer"
+              >
+                {copiedPwaUrl ? (
+                  <Check className="h-4 w-4 text-[#E8C5A5]" />
+                ) : (
+                  <Copy className="h-4 w-4 text-[#E8C5A5]" />
+                )}
+                <span>{copiedPwaUrl ? 'Copied for PWABuilder' : 'Copy URL for PWABuilder'}</span>
+              </button>
             )}
           </div>
 
