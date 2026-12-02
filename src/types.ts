@@ -28,10 +28,20 @@ export interface HapticFrame {
 export interface WatchDeviceState {
   connected: boolean;
   name: string;
-  platformBridge: 'ble-gatt' | 'qr-watch-link' | 'mobile-vibrate' | 'virtual-wrist';
+  platformBridge:
+    | 'ble-gatt'
+    | 'qr-watch-link'
+    | 'companion-app-cobind'
+    | 'mobile-vibrate'
+    | 'virtual-wrist';
   batteryLevel: number | null;
   firmwareNote: string;
   watchPairCode?: string;
+  macAddress?: string;
+  brandHint?: string;
+  qrPayload?: string;
+  companionApp?: string;
+  peakAlertBridge?: boolean;
 }
 
 export interface EarbudDeviceState {

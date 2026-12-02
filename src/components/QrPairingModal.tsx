@@ -1,6 +1,12 @@
-import { Camera, Check, Copy, QrCode, RefreshCw, Upload, X } from 'lucide-react';
+import { Camera, Check, Copy, Download, QrCode, RefreshCw, Square, Upload, X } from 'lucide-react';
 import QRCode from 'qrcode';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  decodeQrFromImageFile,
+  decodeQrFromVideo,
+  downloadQrPngFile,
+  parseRoomQr,
+} from '../utils/qrScanner.ts';
 
 interface QrPairingModalProps {
   open: boolean;
@@ -8,34 +14,6 @@ interface QrPairingModalProps {
   roomId: string;
   userName: string;
   onJoinRoom: (roomId: string, userName: string) => void;
-}
-
-interface BarcodeResultLike {
-  rawValue?: string;
-}
-
-interface BarcodeDetectorLike {
-  detect(source: ImageBitmapSource): Promise<BarcodeResultLike[]>;
-}
-
-interface WindowWithBarcodeDetector extends Window {
-  BarcodeDetector?: new (opts?: { formats?: string[] }) => BarcodeDetectorLike;
-}
-
-function extractRoomCode(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    const param = parsed.searchParams.get('room');
-    if (param) {
-      return param.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16) || null;
-    }
-  } catch {
-    // Not a URL; inspect as direct room code
-  }
-  const match = trimmed.toUpperCase().match(/[A-Z0-9]{2,8}-[A-Z0-9]{2,8}|[A-Z0-9]{4,12}/);
-  return match ? match[0].slice(0, 16) : null;
 }
 
 export function QrPairingModal({
@@ -48,11 +26,14 @@ export function QrPairingModal({
   const [tab, setTab] = useState<'show' | 'scan'>('show');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
+  const [qrDownloaded, setQrDownloaded] = useState(false);
+  const [isQrDragOver, setIsQrDragOver] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [manualInput, setManualInput] = useState('');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const scanCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
   const inviteUrl =
@@ -83,7 +64,7 @@ export function QrPairingModal({
     };
   }, [open, inviteUrl]);
 
-  const stopCamera = () => {
+  const stopCamera = useCallback(() => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -92,7 +73,7 @@ export function QrPairingModal({
       videoRef.current.srcObject = null;
     }
     setCameraActive(false);
-  };
+  }, []);
 
   useEffect(() => {
     if (!open || tab !== 'scan') {
@@ -101,47 +82,44 @@ export function QrPairingModal({
     return () => {
       stopCamera();
     };
-  }, [open, tab]);
+  }, [open, tab, stopCamera]);
 
   useEffect(() => {
     if (!cameraActive || !open || tab !== 'scan') return;
-    const DetectorCtor = (window as WindowWithBarcodeDetector).BarcodeDetector;
-    if (!DetectorCtor) return;
-
-    const detector = new DetectorCtor({ formats: ['qr_code'] });
     let active = true;
+    let timerId: number | undefined;
+
+    if (!scanCanvasRef.current) {
+      scanCanvasRef.current = document.createElement('canvas');
+    }
 
     const scanFrame = async () => {
-      if (!active || !videoRef.current) return;
-      if (videoRef.current.readyState >= 2) {
-        try {
-          const hits = await detector.detect(videoRef.current);
-          const raw = hits[0]?.rawValue;
-          if (raw) {
-            const parsedCode = extractRoomCode(raw);
-            if (parsedCode) {
-              stopCamera();
-              onJoinRoom(parsedCode, userName);
-              onClose();
-              return;
-            }
-          }
-        } catch {
-          // Ignore transient frame decode errors
+      if (!active || !videoRef.current || !scanCanvasRef.current) return;
+      try {
+        const raw = await decodeQrFromVideo(videoRef.current, scanCanvasRef.current);
+        const parsedCode = raw ? parseRoomQr(raw) : null;
+        if (parsedCode && active) {
+          stopCamera();
+          onJoinRoom(parsedCode, userName);
+          onClose();
+          return;
         }
+      } catch {
+        // Ignore transient frame decode errors
       }
       if (active) {
-        window.setTimeout(() => {
+        timerId = window.setTimeout(() => {
           if (active) void scanFrame();
-        }, 250);
+        }, 220);
       }
     };
 
     void scanFrame();
     return () => {
       active = false;
+      if (timerId) window.clearTimeout(timerId);
     };
-  }, [cameraActive, open, tab, onJoinRoom, userName, onClose]);
+  }, [cameraActive, open, tab, onJoinRoom, userName, onClose, stopCamera]);
 
   if (!open) return null;
 
@@ -155,6 +133,19 @@ export function QrPairingModal({
     }
   };
 
+  const handleDownloadRoomQr = async () => {
+    try {
+      await downloadQrPngFile(
+        inviteUrl,
+        `watch-me-darling-room-${roomId.toLowerCase()}.png`
+      );
+      setQrDownloaded(true);
+      setTimeout(() => setQrDownloaded(false), 2000);
+    } catch {
+      setScanError('Unable to download QR PNG right now.');
+    }
+  };
+
   const handleFreshRoom = () => {
     const nextCode = `WMD-${Math.floor(1000 + Math.random() * 9000)}`;
     onJoinRoom(nextCode, userName);
@@ -163,12 +154,12 @@ export function QrPairingModal({
   const handleStartCamera = async () => {
     setScanError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
-      setScanError('Camera API is not available in this browser. Paste an invite link below.');
+      setScanError('Camera API is not available in this browser. Load a QR file or paste an invite link below.');
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
+        video: { facingMode: { ideal: 'environment' } },
       });
       streamRef.current = stream;
       setCameraActive(true);
@@ -178,52 +169,42 @@ export function QrPairingModal({
           void videoRef.current.play();
         }
       });
-      if (!(window as WindowWithBarcodeDetector).BarcodeDetector) {
-        setScanError(
-          'Live QR auto-decode is unavailable in this browser. Use your phone camera app on your partner’s QR or paste their invite link below.'
-        );
-      }
     } catch (err: unknown) {
       setScanError(
         err instanceof Error
           ? err.message
-          : 'Camera permission was denied. Paste your partner’s invite link or room code below.'
+          : 'Camera permission was denied. Load a downloaded QR file or paste your partner’s invite link below.'
       );
       stopCamera();
     }
   };
 
-  const handleQrImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const processRoomQrFile = async (file: File) => {
     setScanError(null);
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const DetectorCtor = (window as WindowWithBarcodeDetector).BarcodeDetector;
-    if (!DetectorCtor) {
-      setScanError(
-        'Image QR decoding requires Chrome/Android BarcodeDetector. Enter the room code manually below.'
-      );
-      return;
-    }
     try {
-      const bitmap = await createImageBitmap(file);
-      const detector = new DetectorCtor({ formats: ['qr_code'] });
-      const hits = await detector.detect(bitmap);
-      const raw = hits[0]?.rawValue;
-      const code = raw ? extractRoomCode(raw) : null;
+      const raw = await decodeQrFromImageFile(file);
+      const code = raw ? parseRoomQr(raw) : null;
       if (code) {
         onJoinRoom(code, userName);
         onClose();
       } else {
-        setScanError('No valid Watch me Darling room QR code was detected in that image.');
+        setScanError('No valid Watch me Darling room QR code was detected in that file.');
       }
     } catch {
-      setScanError('Could not read QR code from that image.');
+      setScanError('Could not read QR code from that file. Supported formats: PNG, JPG, WebP, SVG.');
     }
+  };
+
+  const handleQrImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processRoomQrFile(file);
   };
 
   const handleJoinManual = (e: React.FormEvent) => {
     e.preventDefault();
-    const parsed = extractRoomCode(manualInput);
+    const parsed = parseRoomQr(manualInput);
     if (!parsed) {
       setScanError('Enter a valid room code (e.g. WMD-4821) or invite link.');
       return;
@@ -249,14 +230,14 @@ export function QrPairingModal({
               QR Code Pairing
             </h2>
             <p className="mt-1 text-xs text-[#A099A8]">
-              Pair iOS or Android partners instantly by scanning a private room QR code.
+              Pair iOS, iPad, Android, or PC partners instantly by scanning a private room QR code.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close QR pairing"
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#0D0C0F] text-[#A099A8] hover:text-[#F5F2EE] cursor-pointer"
+            className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 bg-[#0D0C0F] text-[#A099A8] hover:text-[#F5F2EE] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -267,26 +248,26 @@ export function QrPairingModal({
           <button
             type="button"
             onClick={() => setTab('show')}
-            className={`flex min-h-[40px] items-center justify-center gap-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
               tab === 'show'
                 ? 'bg-[#E85D75] text-white'
                 : 'text-[#A099A8] hover:text-[#F5F2EE]'
             }`}
           >
             <QrCode className="h-4 w-4" />
-            Show My QR
+            <span>Show My QR</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('scan')}
-            className={`flex min-h-[40px] items-center justify-center gap-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
               tab === 'scan'
                 ? 'bg-[#E85D75] text-white'
                 : 'text-[#A099A8] hover:text-[#F5F2EE]'
             }`}
           >
             <Camera className="h-4 w-4" />
-            Scan Partner QR
+            <span>Scan Partner QR</span>
           </button>
         </div>
 
@@ -311,32 +292,59 @@ export function QrPairingModal({
                 Room {roomId}
               </div>
               <p className="mt-1 max-w-sm text-xs text-[#A099A8] leading-relaxed">
-                Have your partner scan this QR with their iPhone or Android camera to join your live smartwatch &amp; earbud session.
+                Have your partner scan this QR with their iPhone, iPad, Android, or PC camera to join your live smartwatch &amp; earbud session.
               </p>
             </div>
 
-            <div className="mt-5 grid w-full grid-cols-2 gap-2.5">
+            <div className="mt-5 grid w-full grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => void handleDownloadRoomQr()}
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#E8C5A5]/40 bg-[#1F1A24] px-2.5 py-2 text-xs font-medium text-[#F5F2EE] hover:bg-[#2A2331] cursor-pointer whitespace-nowrap"
+              >
+                {qrDownloaded ? (
+                  <Check className="h-4 w-4 text-[#E8C5A5]" />
+                ) : (
+                  <Download className="h-4 w-4 text-[#E8C5A5]" />
+                )}
+                <span>{qrDownloaded ? 'Saved PNG' : 'Download QR'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => void handleCopyInvite()}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#0D0C0F] px-3 py-2 text-xs font-medium text-[#F5F2EE] hover:bg-[#231F2B] cursor-pointer"
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#0D0C0F] px-2.5 py-2 text-xs font-medium text-[#F5F2EE] hover:bg-[#231F2B] cursor-pointer whitespace-nowrap"
               >
                 {copied ? <Check className="h-4 w-4 text-[#E8C5A5]" /> : <Copy className="h-4 w-4" />}
-                <span>{copied ? 'Link Copied' : 'Copy Invite Link'}</span>
+                <span>{copied ? 'Copied' : 'Copy Link'}</span>
               </button>
               <button
                 type="button"
                 onClick={handleFreshRoom}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#0D0C0F] px-3 py-2 text-xs font-medium text-[#F5F2EE] hover:bg-[#231F2B] cursor-pointer"
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#0D0C0F] px-2.5 py-2 text-xs font-medium text-[#F5F2EE] hover:bg-[#231F2B] cursor-pointer whitespace-nowrap"
               >
                 <RefreshCw className="h-4 w-4 text-[#E85D75]" />
-                <span>Fresh QR Code</span>
+                <span>Fresh QR</span>
               </button>
             </div>
           </div>
         ) : (
           <div className="mt-5 space-y-4">
-            <div className="relative flex aspect-video w-full flex-col items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#0D0C0F]">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsQrDragOver(true);
+              }}
+              onDragLeave={() => setIsQrDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsQrDragOver(false);
+                const droppedFile = e.dataTransfer.files?.[0];
+                if (droppedFile) void processRoomQrFile(droppedFile);
+              }}
+              className={`relative flex aspect-video w-full flex-col items-center justify-center overflow-hidden rounded-2xl border bg-[#0D0C0F] transition-colors ${
+                isQrDragOver ? 'border-[#E85D75] bg-[#1E1822]' : 'border-white/10'
+              }`}
+            >
               {cameraActive ? (
                 <>
                   <video
@@ -346,28 +354,36 @@ export function QrPairingModal({
                     className="h-full w-full object-cover"
                   />
                   <div className="pointer-events-none absolute inset-6 rounded-2xl border-2 border-[#E85D75]/75" />
+                  <button
+                    type="button"
+                    onClick={stopCamera}
+                    className="absolute bottom-3 right-3 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0D0C0F]/90 px-3 py-1.5 text-xs font-medium text-[#F5F2EE] border border-white/15 hover:bg-[#231F2B] cursor-pointer"
+                  >
+                    <Square className="h-3 w-3 text-[#E85D75]" />
+                    <span>Stop Camera</span>
+                  </button>
                 </>
               ) : (
                 <div className="p-6 text-center">
                   <Camera className="mx-auto h-8 w-8 text-[#E8C5A5]" />
                   <p className="mt-2 text-xs text-[#A099A8]">
-                    Open your camera to scan your partner&apos;s QR code or upload a QR screenshot.
+                    Scan with camera or drop/load a downloaded QR file (PNG, JPG, WebP, SVG).
                   </p>
                   <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => void handleStartCamera()}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#E85D75] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d94d66] cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#E85D75] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d94d66] cursor-pointer whitespace-nowrap"
                     >
                       <Camera className="h-4 w-4" />
-                      Start Camera Scan
+                      <span>Start Camera Scan</span>
                     </button>
-                    <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-[#16141A] px-4 py-2 text-xs font-medium text-[#F5F2EE] hover:bg-[#221E29]">
+                    <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-[#16141A] px-4 py-2 text-xs font-medium text-[#F5F2EE] hover:bg-[#221E29] whitespace-nowrap">
                       <Upload className="h-4 w-4 text-[#E8C5A5]" />
-                      <span>Upload QR Image</span>
+                      <span>Load QR from File</span>
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/*,.svg,.png,.jpg,.jpeg,.webp"
                         onChange={(e) => void handleQrImageUpload(e)}
                         className="sr-only"
                       />

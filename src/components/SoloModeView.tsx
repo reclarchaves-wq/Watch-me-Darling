@@ -1,20 +1,46 @@
-import { Mic, MicOff, Pause, Play, Sparkles, Upload, Volume2 } from 'lucide-react';
+import {
+  Bluetooth,
+  Headphones,
+  Mic,
+  MicOff,
+  Pause,
+  Play,
+  RefreshCw,
+  Sparkles,
+  Upload,
+  Volume2,
+  VolumeX,
+  Watch,
+  Waves,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { SOUNDSCAPES } from '../data/soundscapes.ts';
 import { WEEKLY_OFFERS, getCurrentWeekOfYear } from '../data/weeklyOffers.ts';
 import { audioHapticEngine } from '../engines/audioHapticEngine.ts';
+import {
+  canPickAudioOutputDevice,
+  findPreferredEarbudOutput,
+  isLikelyWatchAudioLabel,
+  listAudioOutputDevices,
+  selectEarbudOutputPrompt,
+} from '../engines/bluetoothBridge.ts';
 import type {
   AddOnId,
+  AudioOutputOption,
   ConversionCurve,
+  EarbudDeviceState,
+  HapticFrame,
   PlanTierId,
   PulsePattern,
   SoundscapeTrack,
   SubscriptionSession,
   SuggestedPulse,
+  WatchDeviceState,
 } from '../types.ts';
 import { SoloAiChat } from './SoloAiChat.tsx';
 
 interface SoloModeViewProps {
+  frame: HapticFrame;
   activeTrackId: string | null;
   isPlaying: boolean;
   onPlayTrack: (track: SoundscapeTrack) => void;
@@ -27,6 +53,17 @@ interface SoloModeViewProps {
   onActivateAddOn: (addOnId: AddOnId) => Promise<void>;
   onPlaySuggestedPulse: (pulse: SuggestedPulse) => void;
   onOpenMembership: () => void;
+  watch: WatchDeviceState;
+  earbud: EarbudDeviceState;
+  onUpdateEarbud: (e: EarbudDeviceState) => void;
+  onSelectAudioSink: (deviceId: string) => Promise<void>;
+  earbudVolume: number;
+  onChangeEarbudVolume: (val: number) => void;
+  watchIntensityScale: number;
+  onChangeWatchIntensity: (val: number) => void;
+  onTestWatchVibration: () => void;
+  onTestEarbudAudio: () => void;
+  onOpenWatchBluetooth: () => void;
 }
 
 const CURVES: { id: ConversionCurve; label: string; detail: string; lifetimeOnly?: boolean }[] = [
@@ -37,6 +74,7 @@ const CURVES: { id: ConversionCurve; label: string; detail: string; lifetimeOnly
 ];
 
 export function SoloModeView({
+  frame,
   activeTrackId,
   isPlaying,
   onPlayTrack,
@@ -49,6 +87,17 @@ export function SoloModeView({
   onActivateAddOn,
   onPlaySuggestedPulse,
   onOpenMembership,
+  watch,
+  earbud,
+  onUpdateEarbud,
+  onSelectAudioSink,
+  earbudVolume,
+  onChangeEarbudVolume,
+  watchIntensityScale,
+  onChangeWatchIntensity,
+  onTestWatchVibration,
+  onTestEarbudAudio,
+  onOpenWatchBluetooth,
 }: SoloModeViewProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [localFileName, setLocalFileName] = useState<string | null>(null);
@@ -58,17 +107,82 @@ export function SoloModeView({
   const [micError, setMicError] = useState<string | null>(null);
   const [padPos, setPadPos] = useState<{ x: number; y: number } | null>(null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [audioOutputs, setAudioOutputs] = useState<AudioOutputOption[]>([]);
+  const [earbudsMuted, setEarbudsMuted] = useState<boolean>(() => audioHapticEngine.isEarbudMuted());
+  const [latencyOffsetMs, setLatencyOffsetMs] = useState<number>(() =>
+    audioHapticEngine.getLatencyOffsetMs()
+  );
+  const [sinkFeedback, setSinkFeedback] = useState<string | null>(null);
 
   const weekNum = session.currentWeekNumber || getCurrentWeekOfYear();
   const weeklyDrop = WEEKLY_OFFERS[weekNum - 1] || WEEKLY_OFFERS[0];
+
+  useEffect(() => {
+    void listAudioOutputDevices().then(setAudioOutputs);
+  }, []);
+
+  // Pause uploaded audio cleanly if a Soundscape starts playing
+  useEffect(() => {
+    if (isPlaying && audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+      setLocalPlaying(false);
+    }
+  }, [isPlaying]);
 
   useEffect(() => {
     return () => {
       if (localFileUrl) {
         URL.revokeObjectURL(localFileUrl);
       }
+      audioHapticEngine.setMediaPlaying(false);
     };
   }, [localFileUrl]);
+
+  const handleRefreshAudioOutputs = async () => {
+    const list = await listAudioOutputDevices();
+    setAudioOutputs(list);
+    const preferred = findPreferredEarbudOutput(list);
+    if (preferred && preferred.deviceId !== earbud.deviceId) {
+      onUpdateEarbud({
+        ...earbud,
+        connected: true,
+        deviceId: preferred.deviceId,
+        label: preferred.label,
+      });
+      await onSelectAudioSink(preferred.deviceId);
+      setSinkFeedback(`Music routed to ${preferred.label}`);
+    } else {
+      setSinkFeedback(`Found ${list.length} audio output${list.length === 1 ? '' : 's'}`);
+    }
+  };
+
+  const handlePickBluetoothEarbuds = async () => {
+    const picked = await selectEarbudOutputPrompt();
+    if (!picked) return;
+    if (isLikelyWatchAudioLabel(picked.label)) {
+      setSinkFeedback(
+        `"${picked.label}" looks like a watch speaker. Pick your earbuds so the watch stays vibration-only.`
+      );
+      return;
+    }
+    onUpdateEarbud({
+      ...earbud,
+      connected: true,
+      deviceId: picked.deviceId,
+      label: picked.label,
+    });
+    setAudioOutputs((prev) =>
+      prev.some((p) => p.deviceId === picked.deviceId) ? prev : [picked, ...prev]
+    );
+    await onSelectAudioSink(picked.deviceId);
+    setSinkFeedback(`Music locked to ${picked.label}`);
+  };
+
+  const handleToggleEarbudMute = () => {
+    const next = !earbudsMuted;
+    setEarbudsMuted(next);
+    audioHapticEngine.setEarbudMuted(next);
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -87,8 +201,11 @@ export function SoloModeView({
       if (el) {
         el.src = url;
         audioHapticEngine.attachMediaElement(el, 'solo');
-        void el.play();
-        setLocalPlaying(true);
+        audioHapticEngine.setMediaPlaying(true);
+        void el.play().catch(() => {
+          setLocalPlaying(false);
+          audioHapticEngine.setMediaPlaying(false);
+        });
       }
     });
   };
@@ -99,11 +216,14 @@ export function SoloModeView({
     if (el.paused) {
       onStopPlayback();
       audioHapticEngine.attachMediaElement(el, 'solo');
-      void el.play();
-      setLocalPlaying(true);
+      audioHapticEngine.setMediaPlaying(true);
+      void el.play().catch(() => {
+        setLocalPlaying(false);
+        audioHapticEngine.setMediaPlaying(false);
+      });
     } else {
       el.pause();
-      setLocalPlaying(false);
+      audioHapticEngine.setMediaPlaying(false);
     }
   };
 
@@ -169,13 +289,231 @@ export function SoloModeView({
         </div>
       )}
 
+      {/* Dual-Channel Hardware Split: Earbuds = Music Only | Smartwatch = Vibration Only */}
+      <section className="grid gap-4 md:grid-cols-2">
+        <div className="rounded-2xl border border-[#E8C5A5]/25 bg-[#16141A] p-4 sm:p-5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E8C5A5]/15">
+                <Headphones className="h-4 w-4 text-[#E8C5A5]" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-[#F5F2EE]">
+                  Earbuds · Music &amp; Audio Only
+                </h2>
+                <p className="text-[11px] text-[#A099A8]">
+                  Soundscapes &amp; tracks route strictly to earbuds
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleEarbudMute}
+              title="Mute earbud music while smartwatch keeps vibrating"
+              className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-medium cursor-pointer whitespace-nowrap ${
+                earbudsMuted
+                  ? 'border-[#F47286]/50 bg-[#251319] text-[#F47286]'
+                  : 'border-white/10 bg-[#0D0C0F] text-[#E8C5A5]'
+              }`}
+            >
+              {earbudsMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              <span>{earbudsMuted ? 'Muted' : 'Music On'}</span>
+            </button>
+          </div>
+
+          <div className="mt-3.5 space-y-3">
+            <div>
+              <div className="mb-1 flex items-center justify-between text-[11px] text-[#A099A8]">
+                <label htmlFor="solo-earbud-route">Earbud Audio Output</label>
+                <div className="flex items-center gap-2">
+                  {canPickAudioOutputDevice() && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePickBluetoothEarbuds()}
+                      className="text-[#E8C5A5] hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      Pick Earbuds
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleRefreshAudioOutputs()}
+                    aria-label="Refresh earbud audio devices"
+                    className="inline-flex items-center gap-1 text-[#A099A8] hover:text-[#F5F2EE] cursor-pointer whitespace-nowrap"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Refresh
+                  </button>
+                </div>
+              </div>
+              <select
+                id="solo-earbud-route"
+                value={earbud.deviceId}
+                onChange={(e) => {
+                  const selected = audioOutputs.find((o) => o.deviceId === e.target.value);
+                  const nextLabel = selected?.label || 'Bluetooth Earbuds';
+                  onUpdateEarbud({
+                    ...earbud,
+                    connected: true,
+                    deviceId: e.target.value,
+                    label: nextLabel,
+                  });
+                  void onSelectAudioSink(e.target.value).then(() => {
+                    if (isLikelyWatchAudioLabel(nextLabel)) {
+                      setSinkFeedback(
+                        `Warning: "${nextLabel}" appears to be a watch speaker. Pick earbuds so watch stays vibration-only.`
+                      );
+                    } else {
+                      setSinkFeedback(
+                        audioHapticEngine.isSinkSelectionSupported()
+                          ? `Music routed to ${nextLabel}`
+                          : 'Using device Bluetooth earbud output.'
+                      );
+                    }
+                  });
+                }}
+                className="h-10 w-full rounded-xl border border-white/10 bg-[#0D0C0F] px-3 text-xs text-[#F5F2EE] focus:border-[#E8C5A5] focus:outline-none"
+              >
+                {audioOutputs.map((opt) => (
+                  <option key={opt.deviceId} value={opt.deviceId}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between text-xs">
+                <span className="text-[#A099A8]">Earbud Music Volume</span>
+                <span className="font-mono-tabular text-[#E8C5A5]">
+                  {earbudsMuted ? '0% (Watch Still Vibrating)' : `${earbudVolume}%`}
+                </span>
+              </div>
+              <input
+                aria-label="Solo earbud music volume"
+                type="range"
+                min={0}
+                max={100}
+                value={earbudVolume}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (earbudsMuted && v > 0) {
+                    setEarbudsMuted(false);
+                    audioHapticEngine.setEarbudMuted(false);
+                  }
+                  onChangeEarbudVolume(v);
+                }}
+                className="resona-slider w-full"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={onTestEarbudAudio}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#0D0C0F] px-3 py-1.5 text-xs font-medium text-[#F5F2EE] hover:bg-[#201D27] cursor-pointer whitespace-nowrap"
+              >
+                <Headphones className="h-3.5 w-3.5 text-[#E8C5A5]" />
+                Test Earbud Sound
+              </button>
+              {sinkFeedback && (
+                <span className="text-[11px] text-[#E8C5A5] truncate max-w-[230px]">
+                  {sinkFeedback}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-[#E85D75]/25 bg-[#16141A] p-4 sm:p-5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E85D75]/15">
+                <Watch className="h-4 w-4 text-[#E85D75]" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-[#F5F2EE]">
+                  Smartwatch · Vibration Only
+                </h2>
+                <p className="text-[11px] text-[#A099A8]">
+                  {watch.connected ? `${watch.name} · Zero watch audio` : 'Music basslines vibrate your wrist silently'}
+                </p>
+              </div>
+            </div>
+            <span className="font-mono-tabular text-xs font-semibold text-[#E85D75]">
+              {frame.intensity}%
+            </span>
+          </div>
+
+          <div className="mt-3.5 space-y-3">
+            <div>
+              <div className="mb-1 flex items-center justify-between text-xs">
+                <span className="text-[#A099A8]">Watch Vibration Intensity</span>
+                <span className="font-mono-tabular text-[#E85D75]">{watchIntensityScale}%</span>
+              </div>
+              <input
+                aria-label="Solo watch vibration intensity"
+                type="range"
+                min={0}
+                max={100}
+                value={watchIntensityScale}
+                onChange={(e) => onChangeWatchIntensity(Number(e.target.value))}
+                className="resona-slider w-full"
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between text-xs">
+                <span className="text-[#A099A8]">Watch vs Earbud Sync</span>
+                <span className="font-mono-tabular text-[#E8C5A5]">
+                  {latencyOffsetMs > 0 ? `+${latencyOffsetMs}` : latencyOffsetMs} ms
+                </span>
+              </div>
+              <input
+                aria-label="Watch vs earbud sync offset"
+                type="range"
+                min={-200}
+                max={200}
+                step={10}
+                value={latencyOffsetMs}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  setLatencyOffsetMs(next);
+                  audioHapticEngine.setLatencyOffsetMs(next);
+                }}
+                className="resona-slider w-full"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onTestWatchVibration}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#0D0C0F] px-3 py-1.5 text-xs font-medium text-[#F5F2EE] hover:bg-[#201D27] cursor-pointer whitespace-nowrap"
+              >
+                <Waves className="h-3.5 w-3.5 text-[#E85D75]" />
+                Test Watch Vibe
+              </button>
+              <button
+                type="button"
+                onClick={onOpenWatchBluetooth}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#E85D75]/40 bg-[#E85D75]/12 px-3 py-1.5 text-xs font-semibold text-[#F5F2EE] hover:bg-[#E85D75]/22 cursor-pointer whitespace-nowrap"
+              >
+                <Bluetooth className="h-3.5 w-3.5 text-[#E85D75]" />
+                {watch.connected ? 'Watch Bound' : 'Bind Watch'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Curated Soundscapes Grid */}
       <section aria-labelledby="soundscapes-heading">
         <div className="mb-4 flex items-center justify-between">
           <h2 id="soundscapes-heading" className="text-base font-semibold text-[#F5F2EE]">
             01. Sensory Soundscapes
           </h2>
-          <span className="text-xs text-[#8F8898]">Synthesized live · Earbuds + Watch</span>
+          <span className="text-xs text-[#8F8898]">Earbuds play music · Watch vibrates</span>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-3 items-stretch">
@@ -248,7 +586,18 @@ export function SoloModeView({
 
           <audio
             ref={audioRef}
-            onEnded={() => setLocalPlaying(false)}
+            onPlay={() => {
+              setLocalPlaying(true);
+              audioHapticEngine.setMediaPlaying(true);
+            }}
+            onPause={() => {
+              setLocalPlaying(false);
+              audioHapticEngine.setMediaPlaying(false);
+            }}
+            onEnded={() => {
+              setLocalPlaying(false);
+              audioHapticEngine.setMediaPlaying(false);
+            }}
             className="hidden"
           />
 

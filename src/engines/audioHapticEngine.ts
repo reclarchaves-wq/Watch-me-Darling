@@ -102,6 +102,14 @@ class AudioHapticEngine {
     }
   }
 
+  public isEarbudMuted(): boolean {
+    return this.earbudMuted;
+  }
+
+  public getLatencyOffsetMs(): number {
+    return this.latencyOffsetMs;
+  }
+
   public setEarbudBalance(balance: number): void {
     this.earbudBalance = Math.max(-1, Math.min(1, balance));
     if (this.panner && this.ctx) {
@@ -168,6 +176,7 @@ class AudioHapticEngine {
     this.stopAllSources();
     const ctx = this.ensureContext();
     if (!this.analyser) return;
+    this.ensureAnalyserOutputConnected();
 
     const subGain = ctx.createGain();
     subGain.gain.value = 0.42;

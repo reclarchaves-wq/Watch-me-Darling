@@ -1,21 +1,35 @@
 import { ArrowLeft, CheckCircle2, Vibrate, Watch } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DarlingWordmark } from './DarlingWordmark.tsx';
 
 interface WatchReceiverViewProps {
   watchCode: string;
+  watchName: string;
+  onChangeWatchName: (nextName: string) => void;
   wsConnected: boolean;
   lastPulse: { intensity: number; frequencyHz: number; timestamp: number } | null;
   onExitReceiverMode: () => void;
 }
 
+const RECEIVER_WATCH_LABELS = [
+  'S9 Ultra',
+  'Generic Smartwatch',
+  'Wear OS Watch',
+  'Galaxy Watch',
+  'Smartband BLE Watch',
+  'Wrist Companion',
+];
+
 export function WatchReceiverView({
   watchCode,
+  watchName,
+  onChangeWatchName,
   wsConnected,
   lastPulse,
   onExitReceiverMode,
 }: WatchReceiverViewProps) {
   const [motorEnabled, setMotorEnabled] = useState(false);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
 
   useEffect(() => {
     if (!lastPulse || !motorEnabled) return;
@@ -27,10 +41,29 @@ export function WatchReceiverView({
     }
   }, [lastPulse, motorEnabled]);
 
-  const handleEnableMotor = () => {
+  useEffect(() => {
+    return () => {
+      if (wakeLockRef.current) {
+        void wakeLockRef.current.release().catch(() => {});
+        wakeLockRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleEnableMotor = async () => {
     setMotorEnabled(true);
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate([45, 40, 75]);
+    }
+    const navWithWakeLock = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+    };
+    if (navWithWakeLock.wakeLock && !wakeLockRef.current) {
+      try {
+        wakeLockRef.current = await navWithWakeLock.wakeLock.request('screen');
+      } catch {
+        // Ignore wake lock rejection on unsupported browsers
+      }
     }
   };
 
@@ -44,7 +77,25 @@ export function WatchReceiverView({
       <div className="mt-6 w-full max-w-sm rounded-3xl border border-[#E85D75]/40 bg-[#16141A] p-6 shadow-2xl">
         <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E8C5A5]">
           <Watch className="h-4 w-4 text-[#E85D75]" />
-          <span>SMARTWATCH WRIST RECEIVER · VIBRATION ONLY</span>
+          <span>Smartwatch Wrist Receiver · Vibration Only</span>
+        </div>
+
+        <div className="mt-3">
+          <label htmlFor="receiver-watch-type" className="sr-only">
+            Watch Model
+          </label>
+          <select
+            id="receiver-watch-type"
+            value={RECEIVER_WATCH_LABELS.includes(watchName) ? watchName : 'Generic Smartwatch'}
+            onChange={(e) => onChangeWatchName(e.target.value)}
+            className="h-10 w-full rounded-xl border border-white/10 bg-[#0D0C0F] px-3 text-xs text-[#F5F2EE] focus:border-[#E85D75] focus:outline-none"
+          >
+            {RECEIVER_WATCH_LABELS.map((label) => (
+              <option key={label} value={label}>
+                {label}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="my-6 flex flex-col items-center">
@@ -73,7 +124,7 @@ export function WatchReceiverView({
 
         <button
           type="button"
-          onClick={handleEnableMotor}
+          onClick={() => void handleEnableMotor()}
           className={`mt-5 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
             motorEnabled
               ? 'border border-[#E8C5A5]/45 bg-[#0D0C0F] text-[#E8C5A5]'
@@ -89,10 +140,10 @@ export function WatchReceiverView({
         <button
           type="button"
           onClick={onExitReceiverMode}
-          className="mt-3 inline-flex items-center gap-1.5 text-xs text-[#8F8898] hover:text-[#F5F2EE] cursor-pointer"
+          className="mt-3 inline-flex min-h-[40px] items-center gap-1.5 text-xs text-[#8F8898] hover:text-[#F5F2EE] cursor-pointer"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          Open Full Watch me Darling App
+          <span>Open Full Watch me Darling App</span>
         </button>
       </div>
     </div>

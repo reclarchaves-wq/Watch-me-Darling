@@ -1,4 +1,4 @@
-import { Download, Headphones, QrCode, Watch, Waves } from 'lucide-react';
+import { Bluetooth, Download, Headphones, QrCode, Watch, Waves } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import type {
@@ -21,6 +21,8 @@ interface WatchHapticVisualizerProps {
   onChangeEarbudVolume: (val: number) => void;
   onOpenDevices: () => void;
   onOpenWatchQr: () => void;
+  onOpenWatchBluetooth: () => void;
+  onAutoSyncS9Ultra: () => void;
   onOpenInstall: () => void;
   onTestWatchVibration: () => void;
   onTestEarbudAudio: () => void;
@@ -38,6 +40,8 @@ export function WatchHapticVisualizer({
   onChangeEarbudVolume,
   onOpenDevices,
   onOpenWatchQr,
+  onOpenWatchBluetooth,
+  onAutoSyncS9Ultra,
   onOpenInstall,
   onTestWatchVibration,
   onTestEarbudAudio,
@@ -237,23 +241,43 @@ export function WatchHapticVisualizer({
         </div>
 
         <div className="space-y-2">
+          <button
+            type="button"
+            onClick={onAutoSyncS9Ultra}
+            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D75] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#d94d66] cursor-pointer whitespace-nowrap"
+          >
+            <Watch className="h-3.5 w-3.5" />
+            <span>
+              {watch.connected && /s9/i.test(watch.name)
+                ? 'S9 Ultra Auto-Synced'
+                : 'Auto Sync S9 Ultra'}
+            </span>
+          </button>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={onOpenWatchQr}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#E85D75] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#d94d66] cursor-pointer whitespace-nowrap"
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#1E1B24] px-3 py-2 text-xs font-semibold text-[#F5F2EE] transition-colors hover:bg-[#282430] cursor-pointer whitespace-nowrap"
             >
-              <QrCode className="h-3.5 w-3.5" />
+              <QrCode className="h-3.5 w-3.5 text-[#E85D75]" />
               Watch QR
             </button>
             <button
               type="button"
-              onClick={onOpenDevices}
-              className="flex min-h-[44px] items-center justify-center rounded-xl border border-[#E85D75]/40 bg-[#E85D75]/10 px-3 py-2 text-xs font-medium text-[#F5F2EE] transition-colors hover:bg-[#E85D75]/20 cursor-pointer whitespace-nowrap"
+              onClick={onOpenWatchBluetooth}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#E85D75]/45 bg-[#E85D75]/12 px-3 py-2 text-xs font-semibold text-[#F5F2EE] transition-colors hover:bg-[#E85D75]/22 cursor-pointer whitespace-nowrap"
             >
-              Device Bridge
+              <Bluetooth className="h-3.5 w-3.5 text-[#E8C5A5]" />
+              Bluetooth Bind
             </button>
           </div>
+          <button
+            type="button"
+            onClick={onOpenDevices}
+            className="flex min-h-[40px] w-full items-center justify-center rounded-xl border border-white/10 bg-[#0D0C0F] px-3 py-2 text-xs font-medium text-[#D3CDD9] transition-colors hover:bg-[#1E1922] hover:text-[#F5F2EE] cursor-pointer whitespace-nowrap"
+          >
+            Audio &amp; Device Bridge
+          </button>
 
           {!isInstalled && (
             <button

@@ -1,11 +1,19 @@
 import { Bluetooth, Headphones, QrCode, RefreshCw, Smartphone, Watch, Waves, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
+  autoSyncS9UltraFallback,
+  BASIC_WATCH_APPS,
   canPickAudioOutputDevice,
+  coBindWithBasicWatchApp,
   disconnectSmartwatch,
+  findPreferredEarbudOutput,
+  isLikelyWatchAudioLabel,
   isMobileVibrateSupported,
+  isWatchAlertPermissionGranted,
   isWebBluetoothSupported,
   listAudioOutputDevices,
+  requestWatchAlertPermission,
+  scanAndPairS9Ultra,
   scanAndPairSmartwatch,
   selectEarbudOutputPrompt,
 } from '../engines/bluetoothBridge.ts';
@@ -54,6 +62,8 @@ export function DeviceBridgeModal({
 }: DeviceBridgeModalProps) {
   const [bleStatus, setBleStatus] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [basicWatchApp, setBasicWatchApp] = useState<string>(BASIC_WATCH_APPS[0]);
+  const [systemBtName, setSystemBtName] = useState('S9 Ultra');
   const [audioOutputs, setAudioOutputs] = useState<AudioOutputOption[]>([]);
 
   useEffect(() => {
@@ -69,16 +79,56 @@ export function DeviceBridgeModal({
     try {
       const paired = await scanAndPairSmartwatch();
       onUpdateWatch(paired);
-      setBleStatus(`Connected to ${paired.name} (${paired.firmwareNote}).`);
-    } catch (err: unknown) {
+      setBleStatus(`Connected to ${paired.name} (${paired.firmwareNote}). Auto-sync saved.`);
+    } catch {
       setBleStatus(
-        err instanceof Error
-          ? err.message
-          : 'Bluetooth pairing cancelled or unavailable in this browser.'
+        `Watch already held by ${basicWatchApp}? Click "Auto Sync S9 Ultra" or "Co-Bind" below.`
       );
     } finally {
       setScanning(false);
     }
+  };
+
+  const handleAutoSyncS9Ultra = async () => {
+    setBleStatus(null);
+    setScanning(true);
+    setSystemBtName('S9 Ultra');
+    try {
+      if (isWebBluetoothSupported()) {
+        const paired = await scanAndPairS9Ultra({
+          watchPairCode: watch.watchPairCode,
+        });
+        onUpdateWatch(paired);
+        setBleStatus(`S9 Ultra auto-synced via BLE (${paired.firmwareNote}).`);
+        return;
+      }
+    } catch {
+      // Seamless fallback to Co-Bind S9 Ultra alongside its basic watch app
+    } finally {
+      setScanning(false);
+    }
+
+    const alertsReady = isWatchAlertPermissionGranted() || (await requestWatchAlertPermission());
+    const synced = autoSyncS9UltraFallback({
+      basicApp: basicWatchApp,
+      watchPairCode: watch.watchPairCode,
+      enablePeakAlerts: alertsReady,
+    });
+    onUpdateWatch(synced);
+    setBleStatus(`S9 Ultra auto-synced alongside ${basicWatchApp} (Vibration Only).`);
+  };
+
+  const handleCoBindWatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const alertsReady = isWatchAlertPermissionGranted() || (await requestWatchAlertPermission());
+    const bound = coBindWithBasicWatchApp({
+      basicApp: basicWatchApp,
+      watchName: systemBtName,
+      watchPairCode: watch.watchPairCode,
+      enablePeakAlerts: alertsReady,
+    });
+    onUpdateWatch(bound);
+    setBleStatus(`Co-bound ${bound.name} alongside ${basicWatchApp} (Vibration Only).`);
   };
 
   const handleDisconnectWatch = () => {
@@ -110,7 +160,7 @@ export function DeviceBridgeModal({
               Dual-Link Device Bridge
             </h2>
             <p className="mt-1 text-xs text-[#A099A8]">
-              Connect your smartwatch and wireless earbuds simultaneously across iOS, Android, and desktop BLE.
+              Connect your smartwatch (QR or Bluetooth binding) and wireless earbuds simultaneously across iOS, Android, and desktop.
             </p>
           </div>
           <button
@@ -141,36 +191,76 @@ export function DeviceBridgeModal({
             <div className="mt-4 space-y-2.5">
               <button
                 type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenWatchQr();
-                }}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D75] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d94d66] cursor-pointer"
+                disabled={scanning}
+                onClick={() => void handleAutoSyncS9Ultra()}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D75] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d94d66] disabled:opacity-60 cursor-pointer"
               >
-                <QrCode className="h-4 w-4" />
-                <span>Pair Smartwatch with QR</span>
+                <Watch className="h-4 w-4" />
+                <span>{scanning ? 'Syncing S9 Ultra...' : 'Auto Sync S9 Ultra'}</span>
               </button>
 
               <button
                 type="button"
                 disabled={scanning}
                 onClick={() => void handleScanWatch()}
-                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[#E85D75]/40 bg-[#E85D75]/12 px-4 py-2 text-xs font-semibold text-[#F5F2EE] hover:bg-[#E85D75]/22 disabled:opacity-60 cursor-pointer"
+                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#16141A] px-4 py-2 text-xs font-semibold text-[#F5F2EE] hover:bg-[#231F2B] disabled:opacity-60 cursor-pointer"
               >
-                <Bluetooth className="h-4 w-4 text-[#E85D75]" />
-                <span>{scanning ? 'Scanning BLE...' : 'Pair BLE Smartwatch'}</span>
+                <Bluetooth className="h-4 w-4 text-[#E8C5A5]" />
+                <span>{scanning ? 'Scanning BLE...' : 'Scan & Bind Any BLE Watch'}</span>
               </button>
 
-              {watch.connected &&
-                (watch.platformBridge === 'ble-gatt' || watch.platformBridge === 'qr-watch-link') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenWatchQr();
+                }}
+                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[#E85D75]/40 bg-[#E85D75]/12 px-4 py-2 text-xs font-semibold text-[#F5F2EE] hover:bg-[#E85D75]/22 cursor-pointer"
+              >
+                <QrCode className="h-4 w-4 text-[#E85D75]" />
+                <span>Pair Smartwatch with QR</span>
+              </button>
+
+              <form onSubmit={(e) => void handleCoBindWatch(e)} className="space-y-1.5 pt-0.5">
+                <select
+                  aria-label="Basic watch companion app"
+                  value={basicWatchApp}
+                  onChange={(e) => setBasicWatchApp(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-white/10 bg-[#16141A] px-2.5 text-xs text-[#F5F2EE] focus:border-[#E85D75] focus:outline-none"
+                >
+                  {BASIC_WATCH_APPS.map((appName) => (
+                    <option key={appName} value={appName}>
+                      Already bound to: {appName}
+                    </option>
+                  ))}
+                </select>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    aria-label="Paired Bluetooth watch name"
+                    value={systemBtName}
+                    onChange={(e) => setSystemBtName(e.target.value)}
+                    placeholder="Watch name (e.g. Colmi P71)"
+                    className="h-10 min-w-0 flex-1 rounded-xl border border-white/10 bg-[#16141A] px-2.5 text-xs text-[#F5F2EE] placeholder:text-[#6E6778] focus:border-[#E85D75] focus:outline-none"
+                  />
                   <button
-                    type="button"
-                    onClick={handleDisconnectWatch}
-                    className="min-h-[40px] w-full rounded-xl border border-white/10 bg-[#16141A] px-3 py-2 text-xs text-[#A099A8] hover:text-[#F5F2EE] cursor-pointer"
+                    type="submit"
+                    className="min-h-[40px] shrink-0 rounded-xl border border-[#E8C5A5]/40 bg-[#1F1A24] px-3 py-1.5 text-xs font-semibold text-[#F5F2EE] hover:bg-[#2A2331] cursor-pointer whitespace-nowrap"
                   >
-                    Disconnect {watch.name}
+                    Co-Bind
                   </button>
-                )}
+                </div>
+              </form>
+
+              {watch.connected && (
+                <button
+                  type="button"
+                  onClick={handleDisconnectWatch}
+                  className="min-h-[40px] w-full rounded-xl border border-white/10 bg-[#16141A] px-3 py-2 text-xs text-[#A099A8] hover:text-[#F5F2EE] cursor-pointer"
+                >
+                  Disconnect {watch.name}
+                </button>
+              )}
 
               <label className="flex min-h-[40px] cursor-pointer items-center justify-between rounded-xl border border-white/[0.06] bg-[#16141A] px-3 py-2 text-xs text-[#D3CDD9]">
                 <span>Android / Mobile Vibration</span>
@@ -195,10 +285,10 @@ export function DeviceBridgeModal({
             <p className="mt-3 text-[11px] text-[#8F8898] leading-relaxed">
               {bleStatus ||
                 (isWebBluetoothSupported()
-                  ? 'Ready to scan nearby BLE watches for vibration-only GATT pulses.'
+                  ? 'Ready for direct BLE smartwatch scan or OS Bluetooth watch binding.'
                   : isMobileVibrateSupported()
-                  ? 'Mobile vibration API active; virtual wrist simulator synced.'
-                  : 'Virtual wrist haptic simulator active for preview.')}
+                  ? 'Bind your OS-paired Bluetooth watch above or use QR Wrist Receiver.'
+                  : 'Bind your paired Bluetooth watch above or preview via Virtual Wrist.')}
             </p>
           </div>
 
@@ -248,7 +338,21 @@ export function DeviceBridgeModal({
                     )}
                     <button
                       type="button"
-                      onClick={() => void listAudioOutputDevices().then(setAudioOutputs)}
+                      onClick={() =>
+                        void listAudioOutputDevices().then((list) => {
+                          setAudioOutputs(list);
+                          const pref = findPreferredEarbudOutput(list);
+                          if (pref && pref.deviceId !== earbud.deviceId) {
+                            onUpdateEarbud({
+                              ...earbud,
+                              connected: true,
+                              deviceId: pref.deviceId,
+                              label: pref.label,
+                            });
+                            void onSelectAudioSink(pref.deviceId);
+                          }
+                        })
+                      }
                       className="inline-flex items-center gap-1 hover:text-[#F5F2EE] cursor-pointer"
                     >
                       <RefreshCw className="h-3 w-3" />
@@ -261,11 +365,12 @@ export function DeviceBridgeModal({
                   value={earbud.deviceId}
                   onChange={(e) => {
                     const selected = audioOutputs.find((o) => o.deviceId === e.target.value);
+                    const nextLabel = selected?.label || 'Bluetooth Earbuds';
                     onUpdateEarbud({
                       ...earbud,
                       connected: true,
                       deviceId: e.target.value,
-                      label: selected?.label || 'Bluetooth Earbuds',
+                      label: nextLabel,
                     });
                     void onSelectAudioSink(e.target.value);
                   }}
@@ -277,6 +382,11 @@ export function DeviceBridgeModal({
                     </option>
                   ))}
                 </select>
+                {isLikelyWatchAudioLabel(earbud.label) && (
+                  <p className="mt-1.5 text-[11px] text-[#F47286]">
+                    This looks like a smartwatch audio channel. Pick your earbuds so your watch stays vibration-only.
+                  </p>
+                )}
               </div>
 
               <div>

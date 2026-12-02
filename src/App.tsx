@@ -19,7 +19,21 @@ import { WatchHapticVisualizer } from './components/WatchHapticVisualizer.tsx';
 import { WatchReceiverView } from './components/WatchReceiverView.tsx';
 import { getCurrentWeekOfYear } from './data/weeklyOffers.ts';
 import { audioHapticEngine } from './engines/audioHapticEngine.ts';
-import { dispatchWatchHaptic, setWatchQrPulseSender } from './engines/bluetoothBridge.ts';
+import {
+  autoReconnectSavedBleWatch,
+  autoSyncS9UltraFallback,
+  dispatchWatchHaptic,
+  findPreferredEarbudOutput,
+  isWatchAlertPermissionGranted,
+  isWebBluetoothSupported,
+  listAudioOutputDevices,
+  loadRememberedWatchConfig,
+  requestWatchAlertPermission,
+  saveRememberedWatchConfig,
+  scanAndPairS9Ultra,
+  setWatchQrPulseSender,
+  triggerCompanionTestAlert,
+} from './engines/bluetoothBridge.ts';
 import {
   auth,
   isUserContactVerified,
@@ -60,19 +74,26 @@ function getInitialRoomAndMode(): {
   room: string;
   mode: AppMode;
   watchPair: string | null;
+  watchPairName: string;
 } {
-  if (typeof window === 'undefined') return { room: 'WMD-4821', mode: 'solo', watchPair: null };
+  if (typeof window === 'undefined') {
+    return { room: 'WMD-4821', mode: 'solo', watchPair: null, watchPairName: 'Generic Smartwatch' };
+  }
   const params = new URLSearchParams(window.location.search);
-  const watchPairRaw = params.get('watchPair');
+  const watchPairRaw = params.get('watchPair') || params.get('watch');
   const watchPair = watchPairRaw
     ? watchPairRaw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20) || null
     : null;
+  const watchPairNameRaw = params.get('watchName');
+  const watchPairName = watchPairNameRaw
+    ? watchPairNameRaw.trim().slice(0, 36) || 'Generic Smartwatch'
+    : 'Generic Smartwatch';
   const param = params.get('room');
   if (param) {
     const cleaned = param.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16);
-    if (cleaned) return { room: cleaned, mode: 'control', watchPair };
+    if (cleaned) return { room: cleaned, mode: 'control', watchPair, watchPairName };
   }
-  return { room: 'WMD-4821', mode: 'solo', watchPair };
+  return { room: 'WMD-4821', mode: 'solo', watchPair, watchPairName };
 }
 
 function getInitialAgeVerified(): boolean {
@@ -99,14 +120,21 @@ export default function App() {
   const [watchPairReceiverCode, setWatchPairReceiverCode] = useState<string | null>(
     initialBoot.watchPair
   );
+  const [watchPairReceiverName, setWatchPairReceiverName] = useState<string>(
+    initialBoot.watchPairName
+  );
   const [watchCode, setWatchCode] = useState<string>(() => {
     const rand = Math.floor(100 + Math.random() * 900);
     return `WMD-W${rand}`;
   });
   const [watchOnboardingDone, setWatchOnboardingDone] = useState<boolean>(
-    () => Boolean(initialBoot.watchPair) || getInitialWatchSetupDone()
+    () =>
+      Boolean(initialBoot.watchPair) ||
+      getInitialWatchSetupDone() ||
+      Boolean(loadRememberedWatchConfig())
   );
   const [watchQrModalOpen, setWatchQrModalOpen] = useState(false);
+  const [watchModalTab, setWatchModalTab] = useState<'show' | 'scan' | 'bluetooth'>('show');
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -176,13 +204,17 @@ export default function App() {
   const [earbudVolume, setEarbudVolume] = useState(76);
   const [vibrateEnabled, setVibrateEnabled] = useState(true);
 
-  // Paired Dual Devices
-  const [watch, setWatch] = useState<WatchDeviceState>({
-    connected: false,
-    name: 'Smartwatch Bridge',
-    platformBridge: 'virtual-wrist',
-    batteryLevel: null,
-    firmwareNote: 'Virtual wrist pulse active',
+  // Paired Dual Devices (auto-restored from remembered smartwatch / S9 Ultra binding)
+  const [watch, setWatch] = useState<WatchDeviceState>(() => {
+    const remembered = loadRememberedWatchConfig();
+    if (remembered) return remembered;
+    return {
+      connected: false,
+      name: 'Smartwatch Bridge',
+      platformBridge: 'virtual-wrist',
+      batteryLevel: null,
+      firmwareNote: 'Virtual wrist pulse active',
+    };
   });
   const [earbud, setEarbud] = useState<EarbudDeviceState>({
     connected: true,
@@ -191,6 +223,63 @@ export default function App() {
     volume: 76,
     balance: 0,
   });
+
+  // Silently re-establish BLE GATT link to remembered S9 Ultra / smartwatch on launch
+  useEffect(() => {
+    let cancelled = false;
+    const saved = loadRememberedWatchConfig();
+    if (!saved || !isWebBluetoothSupported()) return;
+    void autoReconnectSavedBleWatch(saved.name).then((reconnected) => {
+      if (!cancelled && reconnected) {
+        setWatch(reconnected);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Automatically bind connected Bluetooth earbuds (never watch speaker) on boot & devicechange
+  const earbudIdRef = useRef(earbud.deviceId);
+  earbudIdRef.current = earbud.deviceId;
+  useEffect(() => {
+    let active = true;
+    const syncPreferredEarbuds = async () => {
+      const outputs = await listAudioOutputDevices();
+      if (!active || outputs.length === 0) return;
+      const preferred = findPreferredEarbudOutput(outputs);
+      if (!preferred) return;
+
+      const currentStillPresent = outputs.some((o) => o.deviceId === earbudIdRef.current);
+      if (earbudIdRef.current === 'default' || !currentStillPresent) {
+        setEarbud((prev) => ({
+          ...prev,
+          connected: true,
+          deviceId: preferred.deviceId,
+          label: preferred.label,
+        }));
+        if (audioHapticEngine.isSinkSelectionSupported()) {
+          void audioHapticEngine.setAudioSink(preferred.deviceId);
+        }
+      }
+    };
+
+    void syncPreferredEarbuds();
+    const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    if (md && typeof md.addEventListener === 'function') {
+      const onDeviceChange = () => {
+        void syncPreferredEarbuds();
+      };
+      md.addEventListener('devicechange', onDeviceChange);
+      return () => {
+        active = false;
+        md.removeEventListener('devicechange', onDeviceChange);
+      };
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // WebSocket Partner Room State
   const wsRef = useRef<WebSocket | null>(null);
@@ -330,7 +419,7 @@ export default function App() {
             JSON.stringify({
               type: 'watch:join',
               watchCode: watchPairReceiverCode,
-              watchName: 'QR Paired Smartwatch',
+              watchName: watchPairReceiverName,
             })
           );
           return;
@@ -366,14 +455,16 @@ export default function App() {
         if (msg.type === 'watch:paired') {
           const pairedCode = String(msg.watchCode || watchCodeRef.current);
           const pairedName = String(msg.watchName || 'QR Paired Smartwatch');
-          setWatch({
+          const nextWatch: WatchDeviceState = {
             connected: true,
             name: pairedName,
             platformBridge: 'qr-watch-link',
             batteryLevel: null,
             firmwareNote: `Vibration Only · QR Linked (${pairedCode})`,
             watchPairCode: pairedCode,
-          });
+          };
+          saveRememberedWatchConfig(nextWatch);
+          setWatch(nextWatch);
         } else if (msg.type === 'watch:disconnected') {
           setWatch((prev) =>
             prev.platformBridge === 'qr-watch-link'
@@ -544,6 +635,9 @@ export default function App() {
   const handleTestWatchVibration = () => {
     audioHapticEngine.setSourceMode(resolveCurrentSourceMode());
     audioHapticEngine.triggerManualPulse(85, 62, 'heartbeat', 750, false);
+    if (watchRef.current.platformBridge === 'companion-app-cobind') {
+      triggerCompanionTestAlert(85, 62);
+    }
   };
 
   const handleTestEarbudAudio = () => {
@@ -553,7 +647,41 @@ export default function App() {
   const handleTestDualSync = () => {
     audioHapticEngine.setSourceMode(resolveCurrentSourceMode());
     audioHapticEngine.triggerManualPulse(85, 68, 'heartbeat', 700, false);
+    if (watchRef.current.platformBridge === 'companion-app-cobind') {
+      triggerCompanionTestAlert(85, 68);
+    }
     audioHapticEngine.playEarbudAudioChime();
+  };
+
+  const handleAutoSyncS9Ultra = async () => {
+    if (isWebBluetoothSupported()) {
+      try {
+        const paired = await scanAndPairS9Ultra({
+          watchPairCode: watchRef.current.watchPairCode || watchCodeRef.current,
+          macAddress: watchRef.current.macAddress,
+        } as Parameters<typeof scanAndPairS9Ultra>[0]);
+        setWatch(paired);
+        handleCompleteWatchOnboarding();
+        audioHapticEngine.triggerManualPulse(80, 62, 'heartbeat', 550, false);
+        return;
+      } catch {
+        // Fallback to S9 Ultra basic-app co-bind if watch is held by Wearfit Pro / FitPro / Laxasfit
+      }
+    }
+    const alertsReady =
+      isWatchAlertPermissionGranted() || (await requestWatchAlertPermission());
+    const synced = autoSyncS9UltraFallback({
+      basicApp: watchRef.current.companionApp || 'Wearfit Pro / MActive',
+      watchPairCode: watchRef.current.watchPairCode || watchCodeRef.current,
+      macAddress: watchRef.current.macAddress,
+      enablePeakAlerts: alertsReady,
+    });
+    setWatch(synced);
+    handleCompleteWatchOnboarding();
+    audioHapticEngine.triggerManualPulse(80, 62, 'heartbeat', 550, false);
+    if (synced.peakAlertBridge) {
+      triggerCompanionTestAlert(80, 62);
+    }
   };
 
   const handleSendPartnerPulse = useCallback(
@@ -668,6 +796,19 @@ export default function App() {
       <>
         <WatchReceiverView
           watchCode={watchPairReceiverCode}
+          watchName={watchPairReceiverName}
+          onChangeWatchName={(nextName) => {
+            setWatchPairReceiverName(nextName);
+            if (wsRef.current?.readyState === WebSocket.OPEN) {
+              wsRef.current.send(
+                JSON.stringify({
+                  type: 'watch:join',
+                  watchCode: watchPairReceiverCode,
+                  watchName: nextName,
+                })
+              );
+            }
+          }}
           wsConnected={wsConnected}
           lastPulse={lastWatchReceiverPulse}
           onExitReceiverMode={() => {
@@ -675,6 +816,8 @@ export default function App() {
             if (typeof window !== 'undefined') {
               const nextUrl = new URL(window.location.href);
               nextUrl.searchParams.delete('watchPair');
+              nextUrl.searchParams.delete('watch');
+              nextUrl.searchParams.delete('watchName');
               window.history.replaceState({}, '', nextUrl.toString());
             }
           }}
@@ -721,6 +864,7 @@ export default function App() {
           <div className="lg:col-span-8">
             {activeMode === 'solo' && (
               <SoloModeView
+                frame={frame}
                 activeTrackId={activeTrackId}
                 isPlaying={isPlaying}
                 onPlayTrack={handlePlayTrack}
@@ -733,6 +877,22 @@ export default function App() {
                 onActivateAddOn={handleActivateAddOn}
                 onPlaySuggestedPulse={handlePlaySuggestedPulse}
                 onOpenMembership={() => setActiveMode('membership')}
+                watch={watch}
+                earbud={earbud}
+                onUpdateEarbud={handleUpdateEarbud}
+                onSelectAudioSink={async (id) => {
+                  await audioHapticEngine.setAudioSink(id);
+                }}
+                earbudVolume={earbudVolume}
+                onChangeEarbudVolume={handleChangeEarbudVolume}
+                watchIntensityScale={watchIntensityScale}
+                onChangeWatchIntensity={handleChangeWatchIntensity}
+                onTestWatchVibration={handleTestWatchVibration}
+                onTestEarbudAudio={handleTestEarbudAudio}
+                onOpenWatchBluetooth={() => {
+                  setWatchModalTab('bluetooth');
+                  setWatchQrModalOpen(true);
+                }}
               />
             )}
 
@@ -776,7 +936,10 @@ export default function App() {
                 onChangeEarbudVolume={handleChangeEarbudVolume}
                 watchIntensityScale={watchIntensityScale}
                 onChangeWatchIntensity={handleChangeWatchIntensity}
-                onOpenWatchQr={() => setWatchQrModalOpen(true)}
+                onOpenWatchQr={() => {
+                  setWatchModalTab('show');
+                  setWatchQrModalOpen(true);
+                }}
                 onOpenDevices={() => setDevicesOpen(true)}
                 onTestWatchVibration={handleTestWatchVibration}
                 onTestEarbudAudio={handleTestEarbudAudio}
@@ -823,7 +986,15 @@ export default function App() {
               earbudVolume={earbudVolume}
               onChangeEarbudVolume={handleChangeEarbudVolume}
               onOpenDevices={() => setDevicesOpen(true)}
-              onOpenWatchQr={() => setWatchQrModalOpen(true)}
+              onOpenWatchQr={() => {
+                setWatchModalTab('show');
+                setWatchQrModalOpen(true);
+              }}
+              onOpenWatchBluetooth={() => {
+                setWatchModalTab('bluetooth');
+                setWatchQrModalOpen(true);
+              }}
+              onAutoSyncS9Ultra={() => void handleAutoSyncS9Ultra()}
               onOpenInstall={() => setInstallOpen(true)}
               onTestWatchVibration={handleTestWatchVibration}
               onTestEarbudAudio={handleTestEarbudAudio}
@@ -853,7 +1024,10 @@ export default function App() {
         onTestEarbudAudio={handleTestEarbudAudio}
         onTestDualSync={handleTestDualSync}
         onOpenQr={() => setQrOpen(true)}
-        onOpenWatchQr={() => setWatchQrModalOpen(true)}
+        onOpenWatchQr={() => {
+          setWatchModalTab('show');
+          setWatchQrModalOpen(true);
+        }}
       />
 
       <QrPairingModal
@@ -876,10 +1050,11 @@ export default function App() {
         }}
       />
 
-      {/* Priority Step 1: Smartwatch QR Pairing Before Entering Main Workspace */}
+      {/* Priority Step 1: Smartwatch QR or Bluetooth Pairing Before Entering Main Workspace */}
       <SmartwatchQrModal
         open={(ageVerified18Plus && !watchOnboardingDone) || watchQrModalOpen}
         isInitialOnboarding={!watchOnboardingDone}
+        initialTab={watchModalTab}
         onClose={() => setWatchQrModalOpen(false)}
         watchCode={watchCode}
         onChangeWatchCode={setWatchCode}
@@ -887,6 +1062,7 @@ export default function App() {
         onUpdateWatch={setWatch}
         onTestWatchVibration={handleTestWatchVibration}
         onCompleteOnboarding={handleCompleteWatchOnboarding}
+        onJoinPartnerRoom={(code) => handleJoinRoom(code, userName)}
       />
 
       {/* Step 2: Verified Email or Mobile Account Sign-Up / Sign-In */}

@@ -21,6 +21,8 @@ import { WEEKLY_OFFERS, getCurrentWeekOfYear } from '../data/weeklyOffers.ts';
 import { audioHapticEngine } from '../engines/audioHapticEngine.ts';
 import {
   canPickAudioOutputDevice,
+  findPreferredEarbudOutput,
+  isLikelyWatchAudioLabel,
   listAudioOutputDevices,
   selectEarbudOutputPrompt,
 } from '../engines/bluetoothBridge.ts';
@@ -324,12 +326,30 @@ export function VideoModeView({
   const handleRefreshAudioOutputs = async () => {
     const list = await listAudioOutputDevices();
     setAudioOutputs(list);
-    setSinkFeedback('Audio outputs refreshed. Select your Bluetooth earbuds below.');
+    const preferred = findPreferredEarbudOutput(list);
+    if (preferred && preferred.deviceId !== earbud.deviceId) {
+      onUpdateEarbud({
+        ...earbud,
+        connected: true,
+        deviceId: preferred.deviceId,
+        label: preferred.label,
+      });
+      await onSelectAudioSink(preferred.deviceId);
+      setSinkFeedback(`Earbud audio routed to: ${preferred.label}`);
+    } else {
+      setSinkFeedback('Audio outputs refreshed. Select your Bluetooth earbuds below.');
+    }
   };
 
   const handlePickBluetoothEarbuds = async () => {
     const picked = await selectEarbudOutputPrompt();
     if (picked) {
+      if (isLikelyWatchAudioLabel(picked.label)) {
+        setSinkFeedback(
+          `"${picked.label}" looks like a watch speaker. Pick earbuds so your watch stays vibration-only.`
+        );
+        return;
+      }
       await onSelectAudioSink(picked.deviceId);
       onUpdateEarbud({
         ...earbud,
@@ -809,18 +829,25 @@ export function VideoModeView({
                 value={earbud.deviceId}
                 onChange={(e) => {
                   const selected = audioOutputs.find((o) => o.deviceId === e.target.value);
+                  const nextLabel = selected?.label || 'Bluetooth Earbuds';
                   onUpdateEarbud({
                     ...earbud,
                     connected: true,
                     deviceId: e.target.value,
-                    label: selected?.label || 'Bluetooth Earbuds',
+                    label: nextLabel,
                   });
-                  void onSelectAudioSink(e.target.value).then(( ) => {
-                    setSinkFeedback(
-                      audioHapticEngine.isSinkSelectionSupported()
-                        ? `Audio routed to ${selected?.label || 'selected earbuds'}`
-                        : 'Using OS Bluetooth audio routing (connect AirPods / Buds in device Bluetooth).'
-                    );
+                  void onSelectAudioSink(e.target.value).then(() => {
+                    if (isLikelyWatchAudioLabel(nextLabel)) {
+                      setSinkFeedback(
+                        `"${nextLabel}" looks like a watch speaker. Pick earbuds so your watch stays vibration-only.`
+                      );
+                    } else {
+                      setSinkFeedback(
+                        audioHapticEngine.isSinkSelectionSupported()
+                          ? `Audio routed to ${nextLabel}`
+                          : 'Using OS Bluetooth audio routing (connect AirPods / Buds in device Bluetooth).'
+                      );
+                    }
                   });
                 }}
                 className="h-10 w-full rounded-xl border border-white/10 bg-[#0D0C0F] px-3 text-xs text-[#F5F2EE] focus:border-[#E8C5A5] focus:outline-none"
