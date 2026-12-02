@@ -857,7 +857,20 @@ async function startServer() {
   });
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (req, socket, head) => {
+    try {
+      const parsed = new URL(req.url || '/', 'http://localhost');
+      if (parsed.pathname === '/ws') {
+        wss.handleUpgrade(req, socket, head, (clientWs) => {
+          wss.emit('connection', clientWs, req);
+        });
+      }
+    } catch {
+      socket.destroy();
+    }
+  });
 
   wss.on('connection', (ws) => {
     let currentRoomId: string | null = null;
@@ -1191,9 +1204,18 @@ async function startServer() {
   });
 
   if (!IS_PROD) {
+    if (!process.env.DISABLE_HMR) {
+      process.env.DISABLE_HMR = 'true';
+    }
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        allowedHosts: true,
+        ws: { server, path: '/__vite_ws' },
+        watch: null,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
