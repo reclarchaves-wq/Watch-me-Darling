@@ -11,18 +11,52 @@
   "backgroundColor": "#0D0C0F",
   "enableNotifications": false,
   "startUrl": "/",
-  "iconUrl": "/pwa-512x512.png",
-  "maskableIconUrl": "/pwa-maskable-512x512.png",
+  "iconUrl": "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/pwa-512x512.png",
+  "maskableIconUrl": "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/pwa-maskable-512x512.png",
+  "webManifestUrl": "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/manifest.webmanifest",
+  "fullScopeUrl": "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/",
   "shortcuts": [
-    { "name": "Solo Mode", "shortName": "Solo", "url": "/?mode=solo" },
-    { "name": "Couple Control", "shortName": "Control", "url": "/?mode=control" },
-    { "name": "Video Mode", "shortName": "Video", "url": "/?mode=video" }
+    {
+      "name": "Solo Music & Pulse",
+      "shortName": "Solo Music",
+      "url": "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/?mode=solo",
+      "chosenIconUrl": "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "Couple Remote Touch",
+      "shortName": "Couple",
+      "url": "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/?mode=control",
+      "chosenIconUrl": "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "Device Video Mode",
+      "shortName": "Video",
+      "url": "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/?mode=video",
+      "chosenIconUrl": "https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app/pwa-192x192.png"
+    }
   ],
+  "fallbackType": "customtabs",
   "appVersionName": "1.0.0",
   "appVersionCode": 1,
   "orientation": "any",
   "minSdkVersion": 24,
+  "splashScreenFadeOutDuration": 300,
+  "isChromeOSOnly": false,
+  "enableSiteSettingsShortcut": true,
   "ageRating": "18+",
+  "owner": "Reclar Chaves",
+  "author": "Reclar Chaves",
+  "publisher": "Reclar Chaves",
+  "contactEmail": "reclarchaves@gmail.com",
+  "copyright": "Copyright © 2026 Reclar Chaves (reclarchaves@gmail.com). All rights reserved.",
+  "signingKey": {
+    "alias": "watchmedarling",
+    "fullName": "Reclar Chaves",
+    "organization": "Reclar Chaves",
+    "organizationalUnit": "Watch me Darling",
+    "email": "reclarchaves@gmail.com",
+    "countryCode": "PH"
+  },
   "features": {
     "bluetooth": true,
     "vibrate": true,

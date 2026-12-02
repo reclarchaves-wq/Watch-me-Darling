@@ -1204,6 +1204,12 @@ async function startServer() {
   });
 
   if (!IS_PROD) {
+    app.use((req, _res, next) => {
+      if (req.path === '/manifest.json') {
+        req.url = '/manifest.webmanifest';
+      }
+      next();
+    });
     if (!process.env.DISABLE_HMR) {
       process.env.DISABLE_HMR = 'true';
     }
@@ -1222,6 +1228,14 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distDir)) {
+      app.get('/manifest.json', (_req, res) => {
+        const manifestPath = path.join(distDir, 'manifest.webmanifest');
+        if (!fs.existsSync(manifestPath)) {
+          return res.status(404).json({ error: 'Manifest not found' });
+        }
+        res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+        return res.sendFile(manifestPath);
+      });
       app.use(
         express.static(distDir, {
           setHeaders(res, filePath) {

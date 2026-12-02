@@ -28,7 +28,7 @@ export default defineConfig(() => {
           name: 'Watch me Darling — 18+ Watch & Audio',
           short_name: 'Darling 18+',
           description:
-            'Strictly 18+ adults-only companion for PC, Android PC, iPad (iOS 10.0+), iPhone, and Android Phone turning music and video into smartwatch vibration pulses.',
+            'Strictly 18+ adults-only companion by Reclar Chaves for PC, Android PC, iPad (iOS 10.0+), iPhone, and Android Phone turning music and video into smartwatch vibration pulses.',
           lang: 'en',
           dir: 'ltr',
           theme_color: '#0D0C0F',
@@ -40,8 +40,34 @@ export default defineConfig(() => {
           scope: '/',
           categories: ['lifestyle', 'entertainment', 'music'],
           prefer_related_applications: false,
+          handle_links: 'preferred',
+          edge_side_panel: {
+            preferred_width: 480,
+          },
+          author: 'Reclar Chaves <reclarchaves@gmail.com>',
+          publisher: 'Reclar Chaves',
+          developer: {
+            name: 'Reclar Chaves',
+            email: 'reclarchaves@gmail.com',
+            url: 'https://ais-pre-rb2nbclqgrhyfashu6gflv-843808826475.asia-east1.run.app',
+          },
           launch_handler: {
             client_mode: 'focus-existing',
+          },
+          protocol_handlers: [
+            {
+              protocol: 'web+watchmedarling',
+              url: '/?link=%s',
+            },
+          ],
+          share_target: {
+            action: '/',
+            method: 'GET',
+            params: {
+              title: 'title',
+              text: 'text',
+              url: 'url',
+            },
           },
           icons: [
             {
@@ -114,7 +140,7 @@ export default defineConfig(() => {
               icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
           ],
-        },
+        } as Record<string, unknown>,
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           cleanupOutdatedCaches: true,

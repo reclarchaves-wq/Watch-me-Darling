@@ -264,23 +264,37 @@ export function InstallAppModal({
             )}
 
             {ageVerified18Plus && (
-              <button
-                type="button"
-                onClick={() => void handleCopyPwaBuilderUrl()}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-[#16141A] px-4 py-2 text-xs font-medium text-[#F5F2EE] hover:bg-[#221D28] cursor-pointer"
-              >
-                {copiedPwaUrl ? (
-                  <Check className="h-4 w-4 text-[#E8C5A5]" />
-                ) : (
-                  <Copy className="h-4 w-4 text-[#E8C5A5]" />
-                )}
-                <span>{copiedPwaUrl ? 'Copied for PWABuilder' : 'Copy URL for PWABuilder'}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPwaBuilderUrl()}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-[#16141A] px-4 py-2 text-xs font-medium text-[#F5F2EE] hover:bg-[#221D28] cursor-pointer"
+                >
+                  {copiedPwaUrl ? (
+                    <Check className="h-4 w-4 text-[#E8C5A5]" />
+                  ) : (
+                    <Copy className="h-4 w-4 text-[#E8C5A5]" />
+                  )}
+                  <span>{copiedPwaUrl ? 'Copied for PWABuilder' : 'Copy URL for PWABuilder'}</span>
+                </button>
+                <a
+                  href="/manifest.webmanifest"
+                  download="manifest.webmanifest"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-[#16141A] px-4 py-2 text-xs font-medium text-[#E8C5A5] hover:bg-[#221D28]"
+                >
+                  <FileCode2 className="h-4 w-4" />
+                  <span>Web Manifest (.webmanifest)</span>
+                </a>
+              </>
             )}
           </div>
 
+          <p className="mt-3 text-[11px] text-[#8F8898]">
+            Rightful Owner &amp; Publisher: <span className="text-[#D3CDD9]">Reclar Chaves</span> (reclarchaves@gmail.com) · Package ID: <span className="font-mono-tabular text-[#D3CDD9]">app.watchmedarling.companion</span>
+          </p>
+
           {installFeedback && (
-            <p className="mt-3 text-xs text-[#E8C5A5]">{installFeedback}</p>
+            <p className="mt-2 text-xs text-[#E8C5A5]">{installFeedback}</p>
           )}
         </div>
       </div>
