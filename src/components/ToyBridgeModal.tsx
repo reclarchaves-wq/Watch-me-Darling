@@ -27,6 +27,7 @@ import {
   TOY_PROTOCOL_PRESETS,
 } from '../engines/toyBridge.ts';
 import type { RegisteredToyRecord, ToyConnectionState, ToyProtocol } from '../types.ts';
+import { ToyTelemetryMeter } from './ToyTelemetryMeter.tsx';
 
 interface ToyBridgeModalProps {
   open: boolean;
@@ -61,6 +62,8 @@ interface ToyBridgeModalProps {
   onOpenAccount: () => void;
   onToyConnectedGoToVideo: (next: ToyConnectionState) => void;
   onNavigateMode: (mode: 'video' | 'chats' | 'solo' | 'control') => void;
+  onRefreshToyTelemetry?: () => void;
+  refreshingToyTelemetry?: boolean;
 }
 
 export function ToyBridgeModal({
@@ -89,6 +92,8 @@ export function ToyBridgeModal({
   onOpenAccount,
   onToyConnectedGoToVideo,
   onNavigateMode,
+  onRefreshToyTelemetry,
+  refreshingToyTelemetry = false,
 }: ToyBridgeModalProps) {
   const [activeTab, setActiveTab] = useState<'connect' | 'registry' | 'protocols'>('connect');
   const [selectedProtocol, setSelectedProtocol] = useState<ToyProtocol>('lovespouse');
@@ -317,43 +322,52 @@ export function ToyBridgeModal({
           </button>
         </div>
 
-        {/* Live Toy Status Bar */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E85D75]/25 bg-[#0D0C0F] px-4 py-3 text-xs">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 font-semibold text-[#F5F2EE]">
-              <Vibrate className={`h-4 w-4 ${toy.connected ? 'text-[#E85D75]' : 'text-[#8F8898]'}`} />
-              <span className="truncate">{toy.connected ? toy.name : 'No toy connected yet'}</span>
-              {toy.onlineRegistered && (
-                <span className="inline-flex items-center gap-1 rounded-md border border-[#E8C5A5]/30 bg-[#E8C5A5]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#E8C5A5]">
-                  <Cloud className="h-3 w-3" /> Registered
-                </span>
-              )}
+        {/* Live Toy Status Bar & Telemetry Meter */}
+        <div className="mt-4 space-y-2.5 rounded-2xl border border-[#E85D75]/25 bg-[#0D0C0F] px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 font-semibold text-[#F5F2EE]">
+                <Vibrate className={`h-4 w-4 ${toy.connected ? 'text-[#E85D75]' : 'text-[#8F8898]'}`} />
+                <span className="truncate">{toy.connected ? toy.name : 'No toy connected yet'}</span>
+                {toy.onlineRegistered && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-[#E8C5A5]/30 bg-[#E8C5A5]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#E8C5A5]">
+                    <Cloud className="h-3 w-3" /> Registered
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 truncate text-[11px] text-[#8F8898]">
+                {toy.connected
+                  ? `${toy.brand} · ${toy.statusNote}`
+                  : 'Scan a nearby BLE toy or activate Remote Relay below.'}
+              </p>
             </div>
-            <p className="mt-0.5 truncate text-[11px] text-[#8F8898]">
-              {toy.connected
-                ? `${toy.brand} · ${toy.statusNote}${toy.batteryLevel !== null ? ` · ${toy.batteryLevel}% battery` : ''}`
-                : 'Scan a nearby BLE toy or activate Remote Relay below.'}
-            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="font-mono-tabular text-xs font-semibold text-[#E85D75]">
+                {toyEnabled && toy.connected ? `${toy.currentOutput}%` : 'OFF'}
+              </span>
+              <button
+                type="button"
+                onClick={() => onTestToyPulse(Math.max(40, toyIntensityScale))}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#E85D75] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#d94d66] cursor-pointer"
+              >
+                <Waves className="h-3 w-3" /> Test
+              </button>
+              <button
+                type="button"
+                onClick={() => emergencyStopToy(toy.protocol)}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-white/15 bg-[#1B1721] px-2.5 py-1 text-[11px] font-semibold text-[#F5F2EE] hover:bg-[#2A2333] cursor-pointer"
+              >
+                <Square className="h-3 w-3 fill-current text-[#F47286]" /> Stop
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="font-mono-tabular text-xs font-semibold text-[#E85D75]">
-              {toyEnabled && toy.connected ? `${toy.currentOutput}%` : 'OFF'}
-            </span>
-            <button
-              type="button"
-              onClick={() => onTestToyPulse(Math.max(40, toyIntensityScale))}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#E85D75] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#d94d66] cursor-pointer"
-            >
-              <Waves className="h-3 w-3" /> Test
-            </button>
-            <button
-              type="button"
-              onClick={() => emergencyStopToy(toy.protocol)}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-white/15 bg-[#1B1721] px-2.5 py-1 text-[11px] font-semibold text-[#F5F2EE] hover:bg-[#2A2333] cursor-pointer"
-            >
-              <Square className="h-3 w-3 fill-current text-[#F47286]" /> Stop
-            </button>
-          </div>
+
+          <ToyTelemetryMeter
+            toy={toy}
+            variant="bar"
+            onRefresh={onRefreshToyTelemetry}
+            refreshing={refreshingToyTelemetry}
+          />
         </div>
 
         {/* Quick Jump to Toy-Enabled Features */}

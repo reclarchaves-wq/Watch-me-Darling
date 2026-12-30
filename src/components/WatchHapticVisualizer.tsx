@@ -10,6 +10,7 @@ import type {
   WatchDeviceState,
 } from '../types.ts';
 import { PLATFORM_EDITIONS } from '../utils/platform.ts';
+import { ToyTelemetryMeter } from './ToyTelemetryMeter.tsx';
 
 interface WatchHapticVisualizerProps {
   frame: HapticFrame;
@@ -292,6 +293,9 @@ export function WatchHapticVisualizer({
               ? `${toy.brand}${toy.onlineRegistered ? ' · Online' : ' · BLE'} · Video, AI Chats, Solo & Control`
               : 'LoveSpouse, Lovense & generic app toys ready'}
           </p>
+          <div className="mt-2">
+            <ToyTelemetryMeter toy={toy} variant="compact" />
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 pt-1">

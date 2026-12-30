@@ -1,4 +1,10 @@
-import type { RegisteredToyRecord, ToyConnectionState, ToyProtocol } from '../types.ts';
+import type {
+  RegisteredToyRecord,
+  ToyConnectionState,
+  ToyLinkTransport,
+  ToyProtocol,
+  ToySignalQuality,
+} from '../types.ts';
 
 interface BleCharacteristicLike {
   uuid: string;
@@ -27,11 +33,19 @@ interface BleGattServerLike {
   getPrimaryServices?(): Promise<BleServiceLike[]>;
 }
 
+interface BleAdvertisementEventLike {
+  rssi?: number;
+}
+
 interface BleDeviceLike {
   id?: string;
   name?: string;
   gatt?: BleGattServerLike;
-  addEventListener?: (type: string, listener: () => void) => void;
+  watchAdvertisements?: () => Promise<void>;
+  addEventListener?: (
+    type: string,
+    listener: (event?: BleAdvertisementEventLike) => void
+  ) => void;
 }
 
 interface NavigatorWithBluetooth extends Navigator {
@@ -176,27 +190,213 @@ export const TOY_PROTOCOL_PRESETS: ToyProtocolPreset[] = [
 const LOCAL_TOYS_STORAGE_KEY = 'wmd_saved_toys_v1';
 const ACTIVE_TOY_STORAGE_KEY = 'wmd_active_toy_v1';
 
+export interface ToyTelemetrySnapshot {
+  batteryLevel: number | null;
+  signalRssiDbm: number | null;
+  linkLatencyMs: number | null;
+  signalQuality: ToySignalQuality;
+  linkTransport: ToyLinkTransport;
+  telemetryUpdatedAt: number;
+  gattConnected: boolean;
+}
+
 interface ToyBleSession {
   device: BleDeviceLike | null;
   writableChar: BleCharacteristicLike | null;
+  batteryChar: BleCharacteristicLike | null;
   serviceUuid: string;
   characteristicUuid: string;
   protocol: ToyProtocol;
   lastWriteMs: number;
   lastSentLevel: number;
   isWriting: boolean;
+  lastBatteryLevel: number | null;
+  lastRssiDbm: number | null;
+  lastLatencyMs: number | null;
+  linkTransport: ToyLinkTransport;
 }
 
 const toyBleSession: ToyBleSession = {
   device: null,
   writableChar: null,
+  batteryChar: null,
   serviceUuid: '',
   characteristicUuid: '',
   protocol: 'generic-ble',
   lastWriteMs: 0,
   lastSentLevel: -1,
   isWriting: false,
+  lastBatteryLevel: null,
+  lastRssiDbm: null,
+  lastLatencyMs: null,
+  linkTransport: 'offline',
 };
+
+const telemetryListeners = new Set<(snap: ToyTelemetrySnapshot) => void>();
+
+export function computeToySignalQuality(options: {
+  connected: boolean;
+  linkTransport: ToyLinkTransport;
+  signalRssiDbm: number | null;
+  linkLatencyMs: number | null;
+}): ToySignalQuality {
+  if (!options.connected || options.linkTransport === 'offline') {
+    return 'offline';
+  }
+  if (options.linkTransport === 'equipment-relay' || options.linkTransport === 'remote-relay') {
+    return 'relay';
+  }
+  if (typeof options.signalRssiDbm === 'number') {
+    if (options.signalRssiDbm >= -60) return 'excellent';
+    if (options.signalRssiDbm >= -72) return 'good';
+    if (options.signalRssiDbm >= -84) return 'fair';
+    return 'weak';
+  }
+  if (typeof options.linkLatencyMs === 'number') {
+    if (options.linkLatencyMs <= 80) return 'excellent';
+    if (options.linkLatencyMs <= 180) return 'good';
+    if (options.linkLatencyMs <= 350) return 'fair';
+    return 'weak';
+  }
+  return 'good';
+}
+
+function emitTelemetrySnapshot(): void {
+  const gattConnected = Boolean(toyBleSession.device?.gatt?.connected);
+  const transport: ToyLinkTransport = gattConnected
+    ? 'ble-gatt'
+    : toyBleSession.linkTransport;
+  const connected = gattConnected || transport === 'equipment-relay' || transport === 'remote-relay';
+  const snapshot: ToyTelemetrySnapshot = {
+    batteryLevel: toyBleSession.lastBatteryLevel,
+    signalRssiDbm: gattConnected ? toyBleSession.lastRssiDbm : null,
+    linkLatencyMs: gattConnected ? toyBleSession.lastLatencyMs : null,
+    signalQuality: computeToySignalQuality({
+      connected,
+      linkTransport: transport,
+      signalRssiDbm: gattConnected ? toyBleSession.lastRssiDbm : null,
+      linkLatencyMs: gattConnected ? toyBleSession.lastLatencyMs : null,
+    }),
+    linkTransport: transport,
+    telemetryUpdatedAt: Date.now(),
+    gattConnected,
+  };
+  telemetryListeners.forEach((cb) => {
+    try {
+      cb(snapshot);
+    } catch {
+      // Ignore listener errors
+    }
+  });
+}
+
+export function subscribeToyTelemetry(
+  listener: (snap: ToyTelemetrySnapshot) => void
+): () => void {
+  telemetryListeners.add(listener);
+  return () => {
+    telemetryListeners.delete(listener);
+  };
+}
+
+function attachAdvertisementWatcher(device: BleDeviceLike): void {
+  if (typeof device.addEventListener === 'function') {
+    device.addEventListener('advertisementreceived', (event) => {
+      if (toyBleSession.device === device && typeof event?.rssi === 'number') {
+        toyBleSession.lastRssiDbm = Math.round(event.rssi);
+        emitTelemetrySnapshot();
+      }
+    });
+  }
+  if (typeof device.watchAdvertisements === 'function') {
+    void device.watchAdvertisements().catch(() => {
+      // Not all platforms/permissions allow BLE advertisement RSSI polling
+    });
+  }
+}
+
+export function hasActiveBleToyGatt(): boolean {
+  return Boolean(toyBleSession.device?.gatt?.connected);
+}
+
+export async function pollToyTelemetry(
+  fallbackState?: Pick<ToyConnectionState, 'connected' | 'linkTransport' | 'equipmentCode' | 'batteryLevel'>
+): Promise<ToyTelemetrySnapshot> {
+  const gattConnected = Boolean(toyBleSession.device?.gatt?.connected);
+
+  if (gattConnected && toyBleSession.device?.gatt) {
+    const start = performance.now();
+    let batteryLevel = toyBleSession.lastBatteryLevel;
+    let measuredLatencyMs: number | null = toyBleSession.lastLatencyMs;
+
+    try {
+      if (!toyBleSession.batteryChar) {
+        const battSvc = await toyBleSession.device.gatt.getPrimaryService('battery_service');
+        toyBleSession.batteryChar = await battSvc.getCharacteristic('battery_level');
+      }
+      const val = await toyBleSession.batteryChar.readValue();
+      const rawPct = val.getUint8(0);
+      if (rawPct >= 0 && rawPct <= 100) {
+        batteryLevel = rawPct;
+      }
+      measuredLatencyMs = Math.max(1, Math.round(performance.now() - start));
+    } catch {
+      // Device does not expose standard Battery Service (0x180F); keep batteryLevel null honestly
+      // and measure link latency via primary service probe when available
+      if (toyBleSession.serviceUuid) {
+        try {
+          await toyBleSession.device.gatt.getPrimaryService(toyBleSession.serviceUuid);
+          measuredLatencyMs = Math.max(1, Math.round(performance.now() - start));
+        } catch {
+          // Ignore probe error
+        }
+      }
+    }
+
+    toyBleSession.lastBatteryLevel = batteryLevel;
+    toyBleSession.lastLatencyMs = measuredLatencyMs;
+    toyBleSession.linkTransport = 'ble-gatt';
+    emitTelemetrySnapshot();
+
+    return {
+      batteryLevel,
+      signalRssiDbm: toyBleSession.lastRssiDbm,
+      linkLatencyMs: measuredLatencyMs,
+      signalQuality: computeToySignalQuality({
+        connected: true,
+        linkTransport: 'ble-gatt',
+        signalRssiDbm: toyBleSession.lastRssiDbm,
+        linkLatencyMs: measuredLatencyMs,
+      }),
+      linkTransport: 'ble-gatt',
+      telemetryUpdatedAt: Date.now(),
+      gattConnected: true,
+    };
+  }
+
+  const fallbackTransport: ToyLinkTransport = fallbackState?.connected
+    ? fallbackState.linkTransport && fallbackState.linkTransport !== 'offline'
+      ? fallbackState.linkTransport
+      : fallbackState.equipmentCode
+      ? 'equipment-relay'
+      : 'remote-relay'
+    : 'offline';
+
+  return {
+    batteryLevel: fallbackState?.batteryLevel ?? toyBleSession.lastBatteryLevel ?? null,
+    signalRssiDbm: null,
+    linkLatencyMs: null,
+    signalQuality: computeToySignalQuality({
+      connected: Boolean(fallbackState?.connected),
+      linkTransport: fallbackTransport,
+      signalRssiDbm: null,
+      linkLatencyMs: null,
+    }),
+    linkTransport: fallbackTransport,
+    telemetryUpdatedAt: Date.now(),
+    gattConnected: false,
+  };
+}
 
 let toyRelaySender: ((intensity: number, frequencyHz: number, protocol: ToyProtocol) => void) | null =
   null;
@@ -340,6 +540,11 @@ export function loadActiveToyState(): ToyConnectionState | null {
           ? normalizeEquipmentCode(parsed.equipmentCode)
           : undefined,
       batteryLevel: typeof parsed.batteryLevel === 'number' ? parsed.batteryLevel : null,
+      signalRssiDbm: null,
+      linkLatencyMs: null,
+      signalQuality: parsed.equipmentCode ? 'relay' : 'offline',
+      linkTransport: parsed.equipmentCode ? 'equipment-relay' : 'remote-relay',
+      telemetryUpdatedAt: null,
       statusNote: parsed.statusNote || 'Saved toy ready (reconnect BLE if powered off)',
       onlineRegistered: Boolean(parsed.onlineRegistered),
       currentOutput: 0,
@@ -530,6 +735,8 @@ export async function scanAndConnectBluetoothToy(options?: {
 
   const device = await nav.bluetooth.requestDevice(requestOpts);
   let batteryLevel: number | null = null;
+  let batteryChar: BleCharacteristicLike | null = null;
+  let linkLatencyMs: number | null = null;
   let serviceUuid = '';
   let characteristicUuid = '';
   let resolvedProtocol: ToyProtocol =
@@ -539,14 +746,20 @@ export async function scanAndConnectBluetoothToy(options?: {
   let writableChar: BleCharacteristicLike | null = null;
 
   if (device.gatt) {
+    const connectStart = performance.now();
     const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
+    linkLatencyMs = Math.max(1, Math.round(performance.now() - connectStart));
     try {
+      const battStart = performance.now();
       const battSvc = await server.getPrimaryService('battery_service');
-      const battChar = await battSvc.getCharacteristic('battery_level');
-      const val = await battChar.readValue();
-      batteryLevel = val.getUint8(0);
+      batteryChar = await battSvc.getCharacteristic('battery_level');
+      const val = await batteryChar.readValue();
+      const rawPct = val.getUint8(0);
+      batteryLevel = rawPct >= 0 && rawPct <= 100 ? rawPct : null;
+      linkLatencyMs = Math.max(1, Math.round(performance.now() - battStart));
     } catch {
       batteryLevel = null;
+      batteryChar = null;
     }
 
     const discovered = await discoverWritableToyChar(server, resolvedProtocol);
@@ -561,19 +774,30 @@ export async function scanAndConnectBluetoothToy(options?: {
 
   toyBleSession.device = device;
   toyBleSession.writableChar = writableChar;
+  toyBleSession.batteryChar = batteryChar;
   toyBleSession.serviceUuid = serviceUuid;
   toyBleSession.characteristicUuid = characteristicUuid;
   toyBleSession.protocol = resolvedProtocol;
   toyBleSession.lastSentLevel = -1;
+  toyBleSession.lastBatteryLevel = batteryLevel;
+  toyBleSession.lastRssiDbm = null;
+  toyBleSession.lastLatencyMs = linkLatencyMs;
+  toyBleSession.linkTransport = 'ble-gatt';
 
   if (typeof device.addEventListener === 'function') {
     device.addEventListener('gattserverdisconnected', () => {
       if (toyBleSession.device === device) {
         toyBleSession.writableChar = null;
+        toyBleSession.batteryChar = null;
         toyBleSession.lastSentLevel = -1;
+        toyBleSession.lastRssiDbm = null;
+        toyBleSession.lastLatencyMs = null;
+        toyBleSession.linkTransport = 'offline';
+        emitTelemetrySnapshot();
       }
     });
   }
+  attachAdvertisementWatcher(device);
 
   const finalPreset = getToyPresetById(resolvedProtocol);
   const fallbackName = cleanCode ? `LoveSpouse #${cleanCode}` : finalPreset.brandFamily || 'Bluetooth Toy';
@@ -592,6 +816,16 @@ export async function scanAndConnectBluetoothToy(options?: {
     companionApp: finalPreset.companionApp,
     equipmentCode: cleanCode || undefined,
     batteryLevel,
+    signalRssiDbm: null,
+    linkLatencyMs,
+    signalQuality: computeToySignalQuality({
+      connected: true,
+      linkTransport: 'ble-gatt',
+      signalRssiDbm: null,
+      linkLatencyMs,
+    }),
+    linkTransport: 'ble-gatt',
+    telemetryUpdatedAt: Date.now(),
     statusNote: writableChar
       ? `Native BLE Ready${cleanCode ? ` · Code #${cleanCode}` : ''} · ${finalPreset.label}`
       : `BLE Paired${cleanCode ? ` · Code #${cleanCode}` : ''} · Use Remote Relay if toy uses custom app lock`,
@@ -599,6 +833,7 @@ export async function scanAndConnectBluetoothToy(options?: {
     currentOutput: 0,
   };
   saveActiveToyState(state);
+  emitTelemetrySnapshot();
   return state;
 }
 
@@ -616,17 +851,42 @@ export async function autoReconnectSavedBleToy(
         )
       : devices[0];
     if (!match || !match.gatt) return null;
+    const connectStart = performance.now();
     const server = match.gatt.connected ? match.gatt : await match.gatt.connect();
+    let linkLatencyMs: number | null = Math.max(1, Math.round(performance.now() - connectStart));
+    let batteryLevel: number | null = null;
+    let batteryChar: BleCharacteristicLike | null = null;
+    try {
+      const battStart = performance.now();
+      const battSvc = await server.getPrimaryService('battery_service');
+      batteryChar = await battSvc.getCharacteristic('battery_level');
+      const val = await batteryChar.readValue();
+      const rawPct = val.getUint8(0);
+      batteryLevel = rawPct >= 0 && rawPct <= 100 ? rawPct : null;
+      linkLatencyMs = Math.max(1, Math.round(performance.now() - battStart));
+    } catch {
+      batteryLevel = null;
+      batteryChar = null;
+    }
+
     const detected = detectProtocolFromDevice(match.name || '', '');
     const discovered = await discoverWritableToyChar(server, detected);
     if (!discovered.char) return null;
 
     toyBleSession.device = match;
     toyBleSession.writableChar = discovered.char;
+    toyBleSession.batteryChar = batteryChar;
     toyBleSession.serviceUuid = discovered.serviceUuid;
     toyBleSession.characteristicUuid = discovered.characteristicUuid;
     toyBleSession.protocol = discovered.detectedProtocol;
+    toyBleSession.lastBatteryLevel = batteryLevel;
+    toyBleSession.lastRssiDbm = null;
+    toyBleSession.lastLatencyMs = linkLatencyMs;
+    toyBleSession.linkTransport = 'ble-gatt';
+    attachAdvertisementWatcher(match);
+
     const preset = getToyPresetById(discovered.detectedProtocol);
+    emitTelemetrySnapshot();
     return {
       connected: true,
       activeToyId: generateToyDocId(match.name || preset.brandFamily),
@@ -636,7 +896,17 @@ export async function autoReconnectSavedBleToy(
       serviceUuid: discovered.serviceUuid.slice(0, 64),
       characteristicUuid: discovered.characteristicUuid.slice(0, 64),
       companionApp: preset.companionApp,
-      batteryLevel: null,
+      batteryLevel,
+      signalRssiDbm: null,
+      linkLatencyMs,
+      signalQuality: computeToySignalQuality({
+        connected: true,
+        linkTransport: 'ble-gatt',
+        signalRssiDbm: null,
+        linkLatencyMs,
+      }),
+      linkTransport: 'ble-gatt',
+      telemetryUpdatedAt: Date.now(),
       statusNote: `Auto-reconnected · ${preset.label}`,
       onlineRegistered: false,
       currentOutput: 0,
@@ -660,7 +930,12 @@ export function createRemoteRelayToyState(options: {
   const cleanName =
     options.name.trim().slice(0, 48) ||
     (cleanCode ? `LoveSpouse #${cleanCode}` : preset.brandFamily);
+  const transport: ToyLinkTransport = cleanCode ? 'equipment-relay' : 'remote-relay';
   toyBleSession.protocol = options.protocol;
+  toyBleSession.linkTransport = transport;
+  toyBleSession.lastBatteryLevel = null;
+  toyBleSession.lastRssiDbm = null;
+  toyBleSession.lastLatencyMs = null;
   const state: ToyConnectionState = {
     connected: true,
     activeToyId: options.id || generateToyDocId(cleanCode ? `ls-${cleanCode}` : cleanName),
@@ -672,6 +947,11 @@ export function createRemoteRelayToyState(options: {
     companionApp: (options.companionApp || preset.companionApp).slice(0, 48),
     equipmentCode: cleanCode || undefined,
     batteryLevel: null,
+    signalRssiDbm: null,
+    linkLatencyMs: null,
+    signalQuality: 'relay',
+    linkTransport: transport,
+    telemetryUpdatedAt: Date.now(),
     statusNote: cleanCode
       ? `Equipment Code #${cleanCode} Bound · ${preset.label}`
       : `Relay Active · ${preset.label}`,
@@ -679,6 +959,7 @@ export function createRemoteRelayToyState(options: {
     currentOutput: 0,
   };
   saveActiveToyState(state);
+  emitTelemetrySnapshot();
   return state;
 }
 
@@ -757,8 +1038,14 @@ export function dispatchToyPulse(
 
   if (toyBleSession.writableChar) {
     const bytes = buildCommandBytes(clamped, protocol);
+    const writeStart = performance.now();
     toyBleSession.isWriting = true;
     void writeBytesToToyChar(toyBleSession.writableChar, bytes)
+      .then(() => {
+        const elapsed = Math.max(1, Math.round(performance.now() - writeStart));
+        const prev = toyBleSession.lastLatencyMs;
+        toyBleSession.lastLatencyMs = prev === null ? elapsed : Math.round(prev * 0.65 + elapsed * 0.35);
+      })
       .catch(() => {
         // Ignore transient GATT busy errors
       })
@@ -796,9 +1083,15 @@ export function disconnectBluetoothToy(): void {
   }
   toyBleSession.device = null;
   toyBleSession.writableChar = null;
+  toyBleSession.batteryChar = null;
   toyBleSession.serviceUuid = '';
   toyBleSession.characteristicUuid = '';
   toyBleSession.lastSentLevel = -1;
+  toyBleSession.lastBatteryLevel = null;
+  toyBleSession.lastRssiDbm = null;
+  toyBleSession.lastLatencyMs = null;
+  toyBleSession.linkTransport = 'offline';
+  emitTelemetrySnapshot();
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.removeItem(ACTIVE_TOY_STORAGE_KEY);

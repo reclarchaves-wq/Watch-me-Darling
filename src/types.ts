@@ -72,6 +72,20 @@ export interface RegisteredToyRecord {
   onlineSynced?: boolean;
 }
 
+export type ToySignalQuality =
+  | 'excellent'
+  | 'good'
+  | 'fair'
+  | 'weak'
+  | 'relay'
+  | 'offline';
+
+export type ToyLinkTransport =
+  | 'ble-gatt'
+  | 'equipment-relay'
+  | 'remote-relay'
+  | 'offline';
+
 export interface ToyConnectionState {
   connected: boolean;
   activeToyId: string | null;
@@ -83,6 +97,11 @@ export interface ToyConnectionState {
   companionApp: string;
   equipmentCode?: string;
   batteryLevel: number | null;
+  signalRssiDbm?: number | null;
+  linkLatencyMs?: number | null;
+  signalQuality?: ToySignalQuality;
+  linkTransport?: ToyLinkTransport;
+  telemetryUpdatedAt?: number | null;
   statusNote: string;
   onlineRegistered: boolean;
   currentOutput: number; // 0..100 live sent intensity

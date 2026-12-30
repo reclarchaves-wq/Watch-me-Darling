@@ -40,6 +40,7 @@ import type {
   ToyConnectionState,
   WatchDeviceState,
 } from '../types.ts';
+import { ToyTelemetryMeter } from './ToyTelemetryMeter.tsx';
 
 interface VideoModeViewProps {
   frame: HapticFrame;
@@ -74,6 +75,8 @@ interface VideoModeViewProps {
   onTestToyPulse: (intensity?: number) => void;
   onStopToy: () => void;
   videoPickerSignal?: number;
+  onRefreshToyTelemetry?: () => void;
+  refreshingToyTelemetry?: boolean;
 }
 
 function formatDuration(seconds: number): string {
@@ -114,6 +117,8 @@ export function VideoModeView({
   onTestToyPulse,
   onStopToy,
   videoPickerSignal = 0,
+  onRefreshToyTelemetry,
+  refreshingToyTelemetry = false,
 }: VideoModeViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -806,6 +811,15 @@ export function VideoModeView({
             </div>
 
             <div className="mt-3">
+              <ToyTelemetryMeter
+                toy={toy}
+                variant="bar"
+                onRefresh={onRefreshToyTelemetry}
+                refreshing={refreshingToyTelemetry}
+              />
+            </div>
+
+            <div className="mt-3">
               <div className="mb-1 flex items-center justify-between text-xs">
                 <span className="text-[#A099A8]">
                   Toy Vibration Intensity (auto-synced to video audio peaks)
@@ -1073,7 +1087,13 @@ export function VideoModeView({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <ToyTelemetryMeter
+              toy={toy}
+              variant="compact"
+              onRefresh={onRefreshToyTelemetry}
+              refreshing={refreshingToyTelemetry}
+            />
             {toy.onlineRegistered && (
               <span className="inline-flex items-center gap-1 rounded-xl border border-[#E8C5A5]/30 bg-[#E8C5A5]/10 px-2.5 py-1 text-[11px] font-medium text-[#E8C5A5]">
                 <Cloud className="h-3.5 w-3.5" /> Registered Online

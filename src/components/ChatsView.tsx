@@ -10,6 +10,7 @@ import type {
   SuggestedPulse,
   ToyConnectionState,
 } from '../types.ts';
+import { ToyTelemetryMeter } from './ToyTelemetryMeter.tsx';
 
 interface ChatsViewProps {
   roomId: string;
@@ -360,6 +361,7 @@ export function ChatsView({
         <div className="flex flex-wrap items-center gap-2">
           {toy.connected && (
             <>
+              <ToyTelemetryMeter toy={toy} variant="compact" />
               <div className="flex items-center gap-2">
                 <input
                   type="range"

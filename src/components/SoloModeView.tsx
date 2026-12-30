@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { SOUNDSCAPES } from '../data/soundscapes.ts';
+import { ToyTelemetryMeter } from './ToyTelemetryMeter.tsx';
 import { WEEKLY_OFFERS, getCurrentWeekOfYear } from '../data/weeklyOffers.ts';
 import { audioHapticEngine } from '../engines/audioHapticEngine.ts';
 import {
@@ -552,6 +553,7 @@ export function SoloModeView({
         <div className="flex flex-wrap items-center gap-2">
           {toy.connected && (
             <>
+              <ToyTelemetryMeter toy={toy} variant="compact" />
               <div className="flex items-center gap-2">
                 <input
                   type="range"

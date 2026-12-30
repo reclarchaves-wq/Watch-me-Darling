@@ -39,11 +39,14 @@ import {
   autoReconnectSavedBleToy,
   dispatchToyPulse,
   emergencyStopToy,
+  hasActiveBleToyGatt,
   isToyWebBluetoothSupported,
   loadActiveToyState,
   loadLocalSavedToys,
+  pollToyTelemetry,
   saveLocalSavedToys,
   setToyRelaySender,
+  subscribeToyTelemetry,
 } from './engines/toyBridge.ts';
 import {
   auth,
@@ -357,6 +360,48 @@ export default function App() {
   const [registeredToys, setRegisteredToys] = useState<RegisteredToyRecord[]>(() =>
     loadLocalSavedToys()
   );
+  const [refreshingToyTelemetry, setRefreshingToyTelemetry] = useState(false);
+
+  const handleRefreshToyTelemetry = useCallback(async () => {
+    setRefreshingToyTelemetry(true);
+    try {
+      const snap = await pollToyTelemetry(toyRef.current);
+      setToy((prev) => ({
+        ...prev,
+        batteryLevel: snap.batteryLevel,
+        signalRssiDbm: snap.signalRssiDbm,
+        linkLatencyMs: snap.linkLatencyMs,
+        signalQuality: snap.signalQuality,
+        linkTransport: snap.linkTransport,
+        telemetryUpdatedAt: snap.telemetryUpdatedAt,
+      }));
+    } finally {
+      setRefreshingToyTelemetry(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = subscribeToyTelemetry((snap) => {
+      setToy((prev) => ({
+        ...prev,
+        batteryLevel: snap.batteryLevel,
+        signalRssiDbm: snap.signalRssiDbm,
+        linkLatencyMs: snap.linkLatencyMs,
+        signalQuality: snap.signalQuality,
+        linkTransport: snap.linkTransport,
+        telemetryUpdatedAt: snap.telemetryUpdatedAt,
+      }));
+    });
+    const interval = window.setInterval(() => {
+      if (hasActiveBleToyGatt()) {
+        void pollToyTelemetry(toyRef.current);
+      }
+    }, 15000);
+    return () => {
+      unsubscribe();
+      window.clearInterval(interval);
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -1345,6 +1390,8 @@ export default function App() {
                 onTestToyPulse={handleTestToyPulse}
                 onStopToy={handleStopToy}
                 videoPickerSignal={videoPickerSignal}
+                onRefreshToyTelemetry={() => void handleRefreshToyTelemetry()}
+                refreshingToyTelemetry={refreshingToyTelemetry}
               />
             )}
 
@@ -1491,6 +1538,8 @@ export default function App() {
           setAccountModalOpen(true);
         }}
         onNavigateMode={(mode) => setActiveMode(mode)}
+        onRefreshToyTelemetry={() => void handleRefreshToyTelemetry()}
+        refreshingToyTelemetry={refreshingToyTelemetry}
       />
 
       <QrPairingModal

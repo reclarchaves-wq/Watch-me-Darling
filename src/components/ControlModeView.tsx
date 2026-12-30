@@ -2,6 +2,7 @@ import { Bluetooth, Check, Copy, Lock, QrCode, Radio, RefreshCw, Square, Users, 
 import { useState } from 'react';
 import type { PartnerMember, PlanTierId, PulsePattern, ToyConnectionState } from '../types.ts';
 import { getPlatformMeta } from '../utils/platform.ts';
+import { ToyTelemetryMeter } from './ToyTelemetryMeter.tsx';
 
 interface ControlModeViewProps {
   roomId: string;
@@ -267,6 +268,7 @@ export function ControlModeView({
         <div className="flex flex-wrap items-center gap-2">
           {toy.connected && (
             <>
+              <ToyTelemetryMeter toy={toy} variant="compact" />
               <div className="flex items-center gap-2">
                 <input
                   type="range"
