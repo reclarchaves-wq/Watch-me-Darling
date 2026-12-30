@@ -7,7 +7,9 @@ import {
   Play,
   RefreshCw,
   Sparkles,
+  Square,
   Upload,
+  Vibrate,
   Volume2,
   VolumeX,
   Watch,
@@ -35,6 +37,7 @@ import type {
   SoundscapeTrack,
   SubscriptionSession,
   SuggestedPulse,
+  ToyConnectionState,
   WatchDeviceState,
 } from '../types.ts';
 import { SoloAiChat } from './SoloAiChat.tsx';
@@ -64,6 +67,16 @@ interface SoloModeViewProps {
   onTestWatchVibration: () => void;
   onTestEarbudAudio: () => void;
   onOpenWatchBluetooth: () => void;
+  toy: ToyConnectionState;
+  toyEnabled: boolean;
+  toyIntensityScale: number;
+  onChangeToyIntensity: (val: number) => void;
+  toySyncSolo: boolean;
+  onToggleToySyncSolo: (val: boolean) => void;
+  toySyncAiChats: boolean;
+  onOpenToys: () => void;
+  onTestToyPulse: (intensity?: number) => void;
+  onStopToy: () => void;
 }
 
 const CURVES: { id: ConversionCurve; label: string; detail: string; lifetimeOnly?: boolean }[] = [
@@ -98,6 +111,16 @@ export function SoloModeView({
   onTestWatchVibration,
   onTestEarbudAudio,
   onOpenWatchBluetooth,
+  toy,
+  toyEnabled,
+  toyIntensityScale,
+  onChangeToyIntensity,
+  toySyncSolo,
+  onToggleToySyncSolo,
+  toySyncAiChats,
+  onOpenToys,
+  onTestToyPulse,
+  onStopToy,
 }: SoloModeViewProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [localFileName, setLocalFileName] = useState<string | null>(null);
@@ -268,7 +291,7 @@ export function SoloModeView({
   return (
     <div className="space-y-6">
       {/* Subtle Weekly Tease Offer Nudge */}
-      {(!session.addOnImageUnlocked || !session.addOnVideoUnlocked || planId === 'free') && (
+      {(!session.addOnImageUnlocked || planId === 'free') && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E8C5A5]/25 bg-[#1B1721] px-5 py-3.5">
           <div className="flex items-start gap-2.5">
             <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#E8C5A5]" />
@@ -507,6 +530,80 @@ export function SoloModeView({
         </div>
       </section>
 
+      {/* Channel C: Bluetooth Toy Sync (Music, Mic & Touch Sculptor) */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E85D75]/25 bg-[#16141A] px-4 py-3.5 text-xs">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E85D75]/15">
+            <Vibrate className={`h-4 w-4 ${toy.connected && toyEnabled && toySyncSolo ? 'text-[#E85D75]' : 'text-[#8F8898]'}`} />
+          </div>
+          <div className="min-w-0">
+            <h3 className="font-semibold text-[#F5F2EE] truncate">
+              {toy.connected ? `${toy.name} · Solo Mode Sync` : 'Bluetooth Toy · Soundscapes, Mic & Touch'}
+            </h3>
+            <p className="text-[11px] text-[#A099A8]">
+              {toy.connected
+                ? toyEnabled && toySyncSolo
+                  ? `Live output: ${toy.currentOutput}% · Synced to soundscapes, music, voice mic & touch pad`
+                  : 'Solo sync paused — toggle on to pulse your toy with audio & touch'
+                : 'Pair LoveSpouse or any generic BLE toy to feel music, mic & Solo AI chat pulses'}
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {toy.connected && (
+            <>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  aria-label="Bluetooth toy intensity in Solo Mode"
+                  min={1}
+                  max={100}
+                  value={toyIntensityScale}
+                  onChange={(e) => onChangeToyIntensity(Number(e.target.value))}
+                  className="resona-slider w-20"
+                />
+                <span className="font-mono-tabular text-[11px] text-[#E8C5A5] w-8 text-right">
+                  {toyIntensityScale}%
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onToggleToySyncSolo(!toySyncSolo)}
+                className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                  toySyncSolo
+                    ? 'border-[#E85D75] bg-[#E85D75]/20 text-[#F5F2EE]'
+                    : 'border-white/10 bg-[#0D0C0F] text-[#A099A8]'
+                }`}
+              >
+                {toySyncSolo ? 'Solo Sync ON' : 'Solo Sync OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onTestToyPulse(Math.max(40, toyIntensityScale))}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-white/15 bg-[#0D0C0F] px-2.5 py-1 text-[11px] text-[#F5F2EE] hover:bg-[#231F2B] cursor-pointer"
+              >
+                <Waves className="h-3 w-3 text-[#E85D75]" /> Test
+              </button>
+              <button
+                type="button"
+                onClick={onStopToy}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-white/15 bg-[#0D0C0F] px-2.5 py-1 text-[11px] text-[#F47286] hover:bg-[#2A1720] cursor-pointer"
+              >
+                <Square className="h-3 w-3 fill-current" /> Stop
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={onOpenToys}
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#E85D75] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#d94d66] cursor-pointer whitespace-nowrap"
+          >
+            <Bluetooth className="h-3.5 w-3.5" />
+            <span>{toy.connected ? 'Manage' : 'Connect Toy'}</span>
+          </button>
+        </div>
+      </section>
+
       {/* Curated Soundscapes Grid */}
       <section aria-labelledby="soundscapes-heading">
         <div className="mb-4 flex items-center justify-between">
@@ -672,7 +769,7 @@ export function SoloModeView({
           <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
             {CURVES.map((item) => {
               const selected = curve === item.id;
-              const locked = item.lifetimeOnly && planId === 'free';
+              const locked = item.lifetimeOnly && planId === 'free' && !toy.connected;
               return (
                 <button
                   key={item.id}
@@ -745,6 +842,11 @@ export function SoloModeView({
         onActivatePlan={onActivatePlan}
         onActivateAddOn={onActivateAddOn}
         onOpenMembership={onOpenMembership}
+        toyConnected={toy.connected}
+        toyName={toy.name}
+        toyEnabled={toyEnabled}
+        toySyncAiChats={toySyncAiChats}
+        onOpenToys={onOpenToys}
       />
     </div>
   );

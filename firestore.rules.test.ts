@@ -79,4 +79,31 @@ export const DIRTY_DOZEN_CASES = [
     payload: { email: 'leak@example.com' },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '13. Cross-user read on /users/victim/toys/toy1',
+    path: '/users/victim/toys/toy1',
+    auth: { uid: 'attacker', token: { email_verified: true } },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '14. Toy out-of-range intensityCap (>100) or invalid protocol',
+    path: '/users/uid123/toys/toy1',
+    auth: { uid: 'uid123', token: { email_verified: true } },
+    payload: { protocol: 'arbitrary', intensityCap: 500 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '15. Toy ghost field injection (isAdmin: true)',
+    path: '/users/uid123/toys/toy1',
+    auth: { uid: 'uid123', token: { email_verified: true } },
+    payload: { isAdmin: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '16. Toy immutable field tampering (uid/id/createdAt)',
+    path: '/users/uid123/toys/toy1',
+    auth: { uid: 'uid123', token: { email_verified: true } },
+    payload: { uid: 'otherUser' },
+    expected: 'PERMISSION_DENIED',
+  },
 ] as const;

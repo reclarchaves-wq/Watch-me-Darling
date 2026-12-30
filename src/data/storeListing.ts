@@ -17,7 +17,7 @@ export const STORE_LISTINGS: Record<'playstore' | 'appstore', StoreListingCopy> 
     subtitleOrShort:
       '18+ Adults Only · Earbuds hold music & cinema; smartwatch holds silent pulse waves.',
     promoLine:
-      'Earbuds = Music & Audio ONLY. Smartwatch = Vibration ONLY. Install via PWA, Android APK, or Apple Safari Home Screen. One ₱250 lifetime pass unlocks Solo, Couple & Unlimited Video Mode.',
+      'Earbuds = Music & Audio ONLY. Smartwatch = Vibration ONLY. Free unlimited Video Player & Bluetooth toy sync for all users. One ₱250 lifetime pass unlocks Solo, Couple & unlimited AI Chat.',
     fullDescription: `AGE NOTICE: Strictly for adults aged 18 years old and above only. Published by Reclar Chaves (reclarchaves@gmail.com).
 
 WHAT WATCH ME DARLING DOES
@@ -37,7 +37,7 @@ CORE MODES & HARDWARE FEATURES
 • Pair privately in seconds via Room Code or one-scan QR Code.
 • Glide across the live XY Remote Touchpad to stream continuous intensity and frequency waves straight to your partner’s smartwatch, broadcast music pulses live, and send playable heartbeat notes in private couple chat.
 
-3. UNLIMITED DEVICE VIDEO MODE (INCLUDED IN ₱250 PASS)
+3. FREE UNLIMITED DEVICE VIDEO PLAYER & AI TEASE STUDIO
 • Browse and play unlimited video files directly from your phone, tablet, or PC with zero time limits.
 • Keep soundtrack audio inside your earbuds while bass swells pulse on your watch, complete with Bluetooth audio-to-haptic latency sync offset.
 
@@ -58,9 +58,9 @@ WHY INSTALL THE PWA, ANDROID APK, OR APPLE EDITION?
   – Dedicated widescreen iPad split-view ergonomics, tight AirPods stereo isolation, and zero Apple 30% store fee markup on the ₱250 lifetime pass.
 
 TRANSPARENT PRE-DOWNLOAD PASS + OPTIONAL AI PACKS
-• ₱250 First Payment (Lifetime Unlimited): Unlocks full Solo Mode, full Couple Mode, and Unlimited Device Video Mode forever.
+• Free for Everyone: Unlimited Device Video Player, Bluetooth Sex Toy audio-sync, and Teasing AI Video Generator.
+• ₱250 First Payment (Lifetime Unlimited): Unlocks full Solo Mode, full Couple Mode, and unlimited AI Chat forever.
 • Optional Add-On 1 (₱150): Chat-Referenced AI Mood Image Pack.
-• Optional Add-On 2 (₱350/year): Weekly Teasing AI Video Pack (20s watch-synced teaser clips every week for 52 weeks).
 
 STRICTLY 18+ ADULTS ONLY TO DOWNLOAD & USE.`,
     whatsNew:
@@ -91,8 +91,8 @@ CORE CAPABILITIES
 2. Real-Time Long-Distance Couple Bridge
 • Instant private Room Code or QR Code pairing with live XY Remote Touchpad control, shared beat streaming, and private tactile chat notes.
 
-3. Unlimited Device Video Mode + Latency Offset
-• Included in your ₱250 lifetime pass with zero time caps: play any local video on iPad (iOS 10.0+), iPhone, Android, or PC with simultaneous AirPods audio and synced smartwatch pulses.
+3. Free Unlimited Device Video Player + Latency Offset
+• Free for all users with zero time caps: play any local video on iPad (iOS 10.0+), iPhone, Android, or PC with simultaneous AirPods audio, synced smartwatch pulses, Bluetooth toy sync, and the Teasing AI Video Generator.
 
 4. Universal Watch Pairing & Orientation Freedom
 • Connects via QR Watch Link or Web Bluetooth even if your watch remains bound to its original companion app (Apple Watch, S9 Ultra, Laxasfit, WearOS).
@@ -108,8 +108,9 @@ ADVANTAGES BY PLATFORM — APPLE vs. PWA vs. ANDROID APK
   – Native Android 7.0+ APK package with full Bluetooth, Camera QR, Mic, and Hardware Vibration access, native Vertical/Horizontal orientation lock, and zero browser chrome.
 
 TRANSPARENT LIFETIME CORE ACCESS
-• ₱250 First Payment unlocks unlimited Solo Mode, Couple Mode, and Device Video Playback for life.
-• Optional creative add-ons: ₱150 Chat-Referenced AI Image Pack and ₱350/year Teasing AI Video Pack (20 seconds per week for 52 weeks).
+• Free for Everyone: Unlimited Video Player, Bluetooth sex toy sync, and Teasing AI Video Studio.
+• ₱250 First Payment unlocks unlimited Solo Mode, Couple Mode, and AI Chat for life.
+• Optional creative add-on: ₱150 Chat-Referenced AI Image Pack.
 
 Strictly 18+ Adults Only · Owner & Publisher: Reclar Chaves (reclarchaves@gmail.com).`,
     whatsNew:

@@ -1,4 +1,4 @@
-import { Bluetooth, Download, Headphones, QrCode, Watch, Waves } from 'lucide-react';
+import { Bluetooth, Download, Headphones, QrCode, Vibrate, Watch, Waves } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import type {
@@ -6,6 +6,7 @@ import type {
   HapticFrame,
   OrientationMode,
   PlatformType,
+  ToyConnectionState,
   WatchDeviceState,
 } from '../types.ts';
 import { PLATFORM_EDITIONS } from '../utils/platform.ts';
@@ -23,12 +24,17 @@ interface WatchHapticVisualizerProps {
   earbudVolume: number;
   onChangeEarbudVolume: (val: number) => void;
   onOpenDevices: () => void;
+  onOpenToys: () => void;
   onOpenWatchQr: () => void;
   onOpenWatchBluetooth: () => void;
   onAutoSyncS9Ultra: () => void;
   onOpenInstall: () => void;
   onTestWatchVibration: () => void;
   onTestEarbudAudio: () => void;
+  toy: ToyConnectionState;
+  toyEnabled: boolean;
+  toyIntensityScale: number;
+  onChangeToyIntensity: (val: number) => void;
 }
 
 export function WatchHapticVisualizer({
@@ -44,12 +50,17 @@ export function WatchHapticVisualizer({
   earbudVolume,
   onChangeEarbudVolume,
   onOpenDevices,
+  onOpenToys,
   onOpenWatchQr,
   onOpenWatchBluetooth,
   onAutoSyncS9Ultra,
   onOpenInstall,
   onTestWatchVibration,
   onTestEarbudAudio,
+  toy,
+  toyEnabled,
+  toyIntensityScale,
+  onChangeToyIntensity,
 }: WatchHapticVisualizerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameRef = useRef<HapticFrame>(frame);
@@ -255,6 +266,34 @@ export function WatchHapticVisualizer({
           </p>
         </div>
 
+        <div>
+          <div className="mb-1.5 flex items-center justify-between text-xs">
+            <span className="flex items-center gap-2 font-medium text-[#F5F2EE]">
+              <Vibrate className={`h-4 w-4 ${toy.connected ? 'text-[#E85D75]' : 'text-[#8F8898]'}`} />
+              <span className="truncate max-w-[165px]">
+                {toy.connected ? toy.name : 'Bluetooth Toy'}
+              </span>
+            </span>
+            <span className="font-mono-tabular text-[#E8C5A5]">
+              {toyEnabled ? `${toyIntensityScale}%` : 'OFF'}
+            </span>
+          </div>
+          <input
+            aria-label="Bluetooth toy vibration intensity"
+            type="range"
+            min={1}
+            max={100}
+            value={toyIntensityScale}
+            onChange={(e) => onChangeToyIntensity(Number(e.target.value))}
+            className="resona-slider w-full"
+          />
+          <p className="mt-1 text-[11px] text-[#8F8898]">
+            {toy.connected
+              ? `${toy.brand}${toy.onlineRegistered ? ' · Online' : ' · BLE'} · Video, AI Chats, Solo & Control`
+              : 'LoveSpouse, Lovense & generic app toys ready'}
+          </p>
+        </div>
+
         <div className="grid grid-cols-2 gap-2.5 pt-1">
           <button
             type="button"
@@ -305,6 +344,15 @@ export function WatchHapticVisualizer({
               Bluetooth Bind
             </button>
           </div>
+          <button
+            type="button"
+            onClick={onOpenToys}
+            className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[#E8C5A5]/35 bg-[#1B1721] px-3 py-2 text-xs font-semibold text-[#F5F2EE] transition-colors hover:bg-[#261F2D] cursor-pointer whitespace-nowrap"
+          >
+            <Vibrate className="h-3.5 w-3.5 text-[#E85D75]" />
+            <span>{toy.connected ? `Manage Toy: ${toy.name}` : 'Connect Bluetooth Toy'}</span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenDevices}

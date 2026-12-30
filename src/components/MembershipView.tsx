@@ -17,6 +17,7 @@ interface MembershipViewProps {
   onActivatePlan: (planId: PlanTierId) => Promise<void>;
   onActivateAddOn: (addOnId: AddOnId) => Promise<void>;
   onOpenInstall: () => void;
+  onOpenVideo?: () => void;
 }
 
 export function MembershipView({
@@ -26,6 +27,7 @@ export function MembershipView({
   onActivatePlan,
   onActivateAddOn,
   onOpenInstall,
+  onOpenVideo,
 }: MembershipViewProps) {
   const [activatingKey, setActivatingKey] = useState<string | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
@@ -76,10 +78,10 @@ export function MembershipView({
               Watch me Darling · Strictly 18+ Adults Only · Lifetime Download Access
             </span>
             <h2 className="font-display mt-2 text-2xl font-medium tracking-tight text-[#F5F2EE] text-balance">
-              ₱250 First Payment: Unlimited Solo, Couple &amp; Video Mode
+              ₱250 First Payment: Unlimited Solo, Couple &amp; AI Chat
             </h2>
             <p className="mt-2.5 text-sm text-[#A099A8] leading-relaxed">
-              Keep earbuds tuned to audio while your smartwatch translates every beat into silent vibration pulses—unlock unlimited Solo Mode, Couple Mode, and device Video File playback upon download, then optionally add AI chat imagery or weekly teasing AI clips.
+              The Video Player—including local device videos, Bluetooth sex toy sync, and the Teasing AI Video Studio—is free for all users. Keep earbuds tuned to audio while your smartwatch translates every beat into silent vibration pulses, and unlock unlimited Solo Mode, Couple Mode, and AI Chat with the ₱250 Lifetime Pass.
             </p>
           </div>
 
@@ -185,14 +187,14 @@ export function MembershipView({
         })}
       </section>
 
-      {/* Add-On 1 (₱150) & Add-On 2 (₱350/yr) */}
+      {/* Optional Add-On 1 (₱150) */}
       <section aria-labelledby="addons-heading" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 id="addons-heading" className="text-base font-semibold text-[#F5F2EE]">
-            Sensory AI Add-On Packages
+            Optional AI Add-On Package
           </h3>
           <span className="text-xs text-[#8F8898]">
-            Pair with your ₱250 Lifetime Membership anytime
+            Video Player is free for all users · Optional add-on pairs with any plan
           </span>
         </div>
 
@@ -303,20 +305,26 @@ export function MembershipView({
               </div>
             </div>
 
-            <button
-              type="button"
-              disabled={activatingKey !== null}
-              onClick={() => void handleSelectAddOn(activeOffer.recommendedAddOn)}
-              className="min-h-[44px] rounded-xl bg-[#E85D75] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d94d66] cursor-pointer whitespace-nowrap"
-            >
-              {activeOffer.recommendedAddOn === 'video-pack'
-                ? session.addOnVideoUnlocked
-                  ? 'Add-On 2 Active (20s/wk)'
-                  : 'Claim with Add-On 2 · ₱350/yr'
-                : session.addOnImageUnlocked
-                ? 'Add-On 1 Active'
-                : 'Claim with Add-On 1 · ₱150'}
-            </button>
+            {activeOffer.recommendedAddOn === 'video-pack' ? (
+              <button
+                type="button"
+                onClick={() => onOpenVideo?.()}
+                className="min-h-[44px] rounded-xl bg-[#E85D75] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d94d66] cursor-pointer whitespace-nowrap"
+              >
+                Open Free Video Player
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={activatingKey !== null || session.addOnImageUnlocked}
+                onClick={() => void handleSelectAddOn(activeOffer.recommendedAddOn)}
+                className="min-h-[44px] rounded-xl bg-[#E85D75] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d94d66] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              >
+                {session.addOnImageUnlocked
+                  ? 'Add-On 1 Active'
+                  : 'Claim with Add-On 1 · ₱150'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -435,7 +443,7 @@ export function MembershipView({
       <div className="flex items-center gap-2 text-xs text-[#8F8898]">
         <ShieldCheck className="h-4 w-4 text-[#E8C5A5]" />
         <span>
-          Strictly 18+ Adults Only · Membership &amp; add-on entitlements are verified on the server per session. One ₱250 Lifetime Pass covers Solo Mode, Couple Mode, and Unlimited Device Video Mode.
+          Strictly 18+ Adults Only · Membership &amp; add-on entitlements are verified on the server per session. Video Player is free for all users; one ₱250 Lifetime Pass covers Solo Mode, Couple Mode, and unlimited AI Chat.
         </span>
       </div>
     </div>

@@ -160,6 +160,10 @@ class AudioHapticEngine {
     this.watchIntensityScale = Math.max(0, Math.min(100, scale));
   }
 
+  public getActiveBurstIntensity(): number | null {
+    return performance.now() < this.burstUntil ? this.burstIntensity : null;
+  }
+
   public setConversionCurve(curve: ConversionCurve): void {
     this.curve = curve;
   }

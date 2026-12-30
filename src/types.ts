@@ -46,6 +46,48 @@ export interface WatchDeviceState {
   peakAlertBridge?: boolean;
 }
 
+export type ToyProtocol =
+  | 'lovespouse'
+  | 'lovense'
+  | 'wevibe'
+  | 'uart-generic'
+  | 'generic-ble'
+  | 'remote-relay';
+
+export interface RegisteredToyRecord {
+  id: string;
+  uid: string;
+  name: string;
+  brand: string;
+  protocol: ToyProtocol;
+  serviceUuid: string;
+  characteristicUuid: string;
+  companionApp: string;
+  equipmentCode?: string;
+  intensityCap: number; // 1..100
+  autoSyncVideo: boolean;
+  remotePartnerAllowed: boolean;
+  createdAt?: number;
+  updatedAt?: number;
+  onlineSynced?: boolean;
+}
+
+export interface ToyConnectionState {
+  connected: boolean;
+  activeToyId: string | null;
+  name: string;
+  brand: string;
+  protocol: ToyProtocol;
+  serviceUuid: string;
+  characteristicUuid: string;
+  companionApp: string;
+  equipmentCode?: string;
+  batteryLevel: number | null;
+  statusNote: string;
+  onlineRegistered: boolean;
+  currentOutput: number; // 0..100 live sent intensity
+}
+
 export interface EarbudDeviceState {
   connected: boolean;
   deviceId: string;

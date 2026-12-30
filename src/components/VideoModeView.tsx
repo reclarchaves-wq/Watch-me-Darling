@@ -1,16 +1,19 @@
 import {
+  Bluetooth,
   CheckCircle2,
+  Cloud,
   Download,
   Film,
   Headphones,
-  Lock,
   Pause,
   Play,
   QrCode,
   Radio,
   RefreshCw,
   Sparkles,
+  Square,
   Upload,
+  Vibrate,
   Volume2,
   VolumeX,
   Watch,
@@ -28,13 +31,13 @@ import {
 } from '../engines/bluetoothBridge.ts';
 import { drawTeaseVideoFrame, getActiveTeaseScene } from '../engines/sensoryMediaRenderer.ts';
 import type {
-  AddOnId,
   AudioOutputOption,
   EarbudDeviceState,
   GeneratedTeaseVideo,
   HapticFrame,
   PlanTierId,
   SubscriptionSession,
+  ToyConnectionState,
   WatchDeviceState,
 } from '../types.ts';
 
@@ -43,7 +46,6 @@ interface VideoModeViewProps {
   planId: PlanTierId;
   session: SubscriptionSession;
   onSessionUpdate: (next: SubscriptionSession) => void;
-  onActivateAddOn: (addOnId: AddOnId) => Promise<void>;
   onOpenMembership: () => void;
   syncWithPartner: boolean;
   onToggleSyncWithPartner: (val: boolean) => void;
@@ -59,11 +61,20 @@ interface VideoModeViewProps {
   onChangeWatchIntensity: (val: number) => void;
   onOpenWatchQr: () => void;
   onOpenDevices: () => void;
+  onOpenToys: () => void;
   onTestWatchVibration: () => void;
   onTestEarbudAudio: () => void;
+  toy: ToyConnectionState;
+  toyEnabled: boolean;
+  onToggleToyEnabled: (val: boolean) => void;
+  toyIntensityScale: number;
+  onChangeToyIntensity: (val: number) => void;
+  toyAutoSyncVideo: boolean;
+  onToggleToyAutoSyncVideo: (val: boolean) => void;
+  onTestToyPulse: (intensity?: number) => void;
+  onStopToy: () => void;
+  videoPickerSignal?: number;
 }
-
-const PREVIEW_LIMIT_SECONDS = 30;
 
 function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
@@ -74,11 +85,8 @@ function formatDuration(seconds: number): string {
 
 export function VideoModeView({
   frame,
-  planId,
   session,
   onSessionUpdate,
-  onActivateAddOn,
-  onOpenMembership,
   syncWithPartner,
   onToggleSyncWithPartner,
   onEmitVideoSync,
@@ -93,8 +101,19 @@ export function VideoModeView({
   onChangeWatchIntensity,
   onOpenWatchQr,
   onOpenDevices,
+  onOpenToys,
   onTestWatchVibration,
   onTestEarbudAudio,
+  toy,
+  toyEnabled,
+  onToggleToyEnabled,
+  toyIntensityScale,
+  onChangeToyIntensity,
+  toyAutoSyncVideo,
+  onToggleToyAutoSyncVideo,
+  onTestToyPulse,
+  onStopToy,
+  videoPickerSignal = 0,
 }: VideoModeViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -110,32 +129,43 @@ export function VideoModeView({
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
   const [latencyOffsetMs, setLatencyOffsetMs] = useState(0);
   const [posterFailed, setPosterFailed] = useState(false);
-  const [trialPreviewActive, setTrialPreviewActive] = useState(false);
-  const [trialEndedPrompt, setTrialEndedPrompt] = useState(false);
+  const [showChooseVideoBanner, setShowChooseVideoBanner] = useState(false);
 
   // Dual-channel routing controls
   const [audioOutputs, setAudioOutputs] = useState<AudioOutputOption[]>([]);
   const [earbudsMuted, setEarbudsMuted] = useState(false);
   const [sinkFeedback, setSinkFeedback] = useState<string | null>(null);
+  const [showPlayerToyPanel, setShowPlayerToyPanel] = useState(false);
 
-  // Add-On 2 (₱350/yr · 20s/week Teasing AI Video Studio)
+  // Free Teasing AI Video Studio (no payment required)
   const currentWeek = session.currentWeekNumber || getCurrentWeekOfYear();
   const weeklyOffer = WEEKLY_OFFERS[currentWeek - 1] || WEEKLY_OFFERS[0];
   const [teasePrompt, setTeasePrompt] = useState(weeklyOffer.teasePrompt);
   const [generatingTease, setGeneratingTease] = useState(false);
-  const [unlockingVideoPack, setUnlockingVideoPack] = useState(false);
   const [teaseError, setTeaseError] = useState<string | null>(null);
   const [generatedTease, setGeneratedTease] = useState<GeneratedTeaseVideo | null>(null);
   const [teasePlaying, setTeasePlaying] = useState(false);
   const [teaseElapsed, setTeaseElapsed] = useState(0);
   const [recordingWebm, setRecordingWebm] = useState(false);
 
-  const hasUnlimitedPass = planId === 'lifetime';
-  const showLockOverlay = !hasUnlimitedPass && !trialPreviewActive;
-  const remainingWeeklySeconds = Math.max(
-    0,
-    session.videoSecondsWeeklyLimit - session.videoSecondsUsedThisWeek
-  );
+  useEffect(() => {
+    if (videoPickerSignal <= 0) return;
+    setShowPlayerToyPanel(true);
+    setShowChooseVideoBanner(true);
+    const timer = window.setTimeout(() => {
+      if (!videoUrl) {
+        try {
+          fileInputRef.current?.click();
+        } catch {
+          // Browser may block programmatic file dialog outside a direct user gesture;
+          // the banner below provides a direct one-tap Choose Video File button.
+        }
+      }
+    }, 120);
+    return () => window.clearTimeout(timer);
+    // Intentionally trigger only when a new toy connection signal arrives
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoPickerSignal]);
 
   useEffect(() => {
     void listAudioOutputDevices().then(setAudioOutputs);
@@ -271,10 +301,7 @@ export function VideoModeView({
 
   const loadLocalVideoFile = (file: File) => {
     setVideoError(null);
-    setTrialEndedPrompt(false);
-    if (!hasUnlimitedPass && !trialPreviewActive) {
-      setTrialPreviewActive(true);
-    }
+    setShowChooseVideoBanner(false);
     if (videoUrl) URL.revokeObjectURL(videoUrl);
     const nextUrl = URL.createObjectURL(file);
     setVideoUrl(nextUrl);
@@ -373,10 +400,6 @@ export function VideoModeView({
   };
 
   const toggleAmbientCinema = () => {
-    if (showLockOverlay) {
-      onOpenMembership();
-      return;
-    }
     if (isAmbientPlaying) {
       audioHapticEngine.stopAllSources();
       setIsAmbientPlaying(false);
@@ -389,22 +412,8 @@ export function VideoModeView({
     }
   };
 
-  const handleUnlockVideoAddOn = async () => {
-    setUnlockingVideoPack(true);
-    setTeaseError(null);
-    try {
-      await onActivateAddOn('video-pack');
-    } finally {
-      setUnlockingVideoPack(false);
-    }
-  };
-
   const handleGenerateTeaseVideo = async () => {
     setTeaseError(null);
-    if (!session.addOnVideoUnlocked) {
-      await handleUnlockVideoAddOn();
-      return;
-    }
     if (generatingTease) return;
     setGeneratingTease(true);
     try {
@@ -479,11 +488,43 @@ export function VideoModeView({
           01. Device Video Player · Split Audio &amp; Vibration
         </h2>
         <span className="text-xs text-[#E8C5A5]">
-          {hasUnlimitedPass
-            ? '₱250 Lifetime Pass Active · Unlimited playback · Earbud Audio + Watch Vibration'
-            : '30s Preview Ready · ₱250 Download Pass unlocks unlimited playback'}
+          Free for All Users · Unlimited playback · Earbud Audio + Watch &amp; Sex Toy Sync
         </span>
       </div>
+
+      {/* Prompt banner shown when a Bluetooth sex toy connects and jumps to Video Player */}
+      {showChooseVideoBanner && !videoUrl && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E85D75]/45 bg-[#23141B] px-4 py-3 text-xs">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Vibrate className="h-4 w-4 shrink-0 text-[#E85D75]" />
+            <div className="min-w-0">
+              <p className="font-semibold text-[#F5F2EE]">
+                Connected to {toy.connected ? toy.name : 'your Bluetooth toy'} — choose a video to start
+              </p>
+              <p className="text-[11px] text-[#E8C5A5]">
+                Free for all users · Vibration &amp; intensity automatically sync to your video&apos;s audio
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#E85D75] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d94d66] cursor-pointer whitespace-nowrap"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>Choose Video File</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowChooseVideoBanner(false)}
+              className="min-h-[38px] rounded-xl border border-white/15 bg-[#16141A] px-3 py-2 text-xs text-[#A099A8] hover:text-[#F5F2EE] cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Video Stage with Drag-and-Drop + File Browse */}
       <section
@@ -497,71 +538,6 @@ export function VideoModeView({
           isDragOver ? 'border-[#E85D75]' : 'border-white/[0.08]'
         }`}
       >
-        {showLockOverlay && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#0D0C0F]/90 backdrop-blur-sm p-6 text-center">
-            <Lock className="h-8 w-8 text-[#E8C5A5]" />
-            <h2 className="font-display mt-3 text-xl font-medium text-[#F5F2EE]">
-              Unlimited Video Mode · Included in ₱250 First Payment
-            </h2>
-            <p className="mt-1.5 max-w-md text-xs text-[#A099A8] leading-relaxed">
-              Browse any video file on your device—audio plays exclusively through your earbuds while bass &amp; peaks vibrate your smartwatch.
-            </p>
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={onOpenMembership}
-                className="min-h-[44px] rounded-xl bg-[#E85D75] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#d94d66] cursor-pointer"
-              >
-                Unlock ₱250 Lifetime Pass
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTrialPreviewActive(true);
-                  fileInputRef.current?.click();
-                }}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/15 bg-[#1B1721] px-4 py-2.5 text-xs font-semibold text-[#E8C5A5] hover:bg-[#25202E] cursor-pointer"
-              >
-                <Upload className="h-4 w-4" />
-                <span>Browse File (30s Preview)</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {trialEndedPrompt && !hasUnlimitedPass && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#0D0C0F]/92 backdrop-blur-sm p-6 text-center">
-            <Lock className="h-8 w-8 text-[#E85D75]" />
-            <h3 className="font-display mt-3 text-xl font-medium text-[#F5F2EE]">
-              30-Second Preview Complete
-            </h3>
-            <p className="mt-1.5 max-w-md text-xs text-[#A099A8] leading-relaxed">
-              Unlock the ₱250 Lifetime Membership to keep watching your full device videos with continuous Earbud Audio + Smartwatch Vibration.
-            </p>
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={onOpenMembership}
-                className="min-h-[44px] rounded-xl bg-[#E85D75] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#d94d66] cursor-pointer"
-              >
-                Unlock ₱250 Unlimited Video
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTrialEndedPrompt(false);
-                  if (videoRef.current) {
-                    videoRef.current.currentTime = 0;
-                    void videoRef.current.play();
-                  }
-                }}
-                className="min-h-[44px] rounded-xl border border-white/15 bg-[#1B1721] px-4 py-2.5 text-xs font-medium text-[#F5F2EE] hover:bg-[#25202E] cursor-pointer"
-              >
-                Replay 30s Preview
-              </button>
-            </div>
-          </div>
-        )}
 
         <input
           ref={fileInputRef}
@@ -605,15 +581,6 @@ export function VideoModeView({
               onEnded={() => {
                 audioHapticEngine.setMediaPlaying(false);
                 setIsVideoPlaying(false);
-              }}
-              onTimeUpdate={() => {
-                const vid = videoRef.current;
-                if (!hasUnlimitedPass && vid && vid.currentTime >= PREVIEW_LIMIT_SECONDS) {
-                  vid.pause();
-                  audioHapticEngine.setMediaPlaying(false);
-                  setIsVideoPlaying(false);
-                  setTrialEndedPrompt(true);
-                }
               }}
               onSeeked={() => {
                 if (syncWithPartner && videoRef.current) {
@@ -743,7 +710,23 @@ export function VideoModeView({
             />
           </div>
 
-          <div className="flex items-center justify-between sm:col-span-2 lg:col-span-1 lg:justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2 lg:col-span-1 lg:justify-end">
+            <button
+              type="button"
+              onClick={() => setShowPlayerToyPanel((prev) => !prev)}
+              aria-expanded={showPlayerToyPanel}
+              aria-label="Control Bluetooth toy vibration and intensity"
+              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                toyEnabled && toy.connected
+                  ? 'border-[#E85D75] bg-[#E85D75]/20 text-[#F5F2EE]'
+                  : 'border-[#E8C5A5]/35 bg-[#1B1721] text-[#E8C5A5] hover:bg-[#26202F]'
+              }`}
+            >
+              <Vibrate className={`h-4 w-4 ${toyEnabled ? 'text-[#E85D75]' : 'text-[#E8C5A5]'}`} />
+              <span>
+                Toy {toyEnabled ? `${toyIntensityScale}%` : 'Off'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => onToggleSyncWithPartner(!syncWithPartner)}
@@ -758,6 +741,89 @@ export function VideoModeView({
             </button>
           </div>
         </div>
+
+        {/* Inline Video Player Toy Vibration, Intensity & Auto-Sync Bar */}
+        {showPlayerToyPanel && (
+          <div className="border-t border-[#E85D75]/25 bg-[#120F16] px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs">
+                <Vibrate className="h-4 w-4 text-[#E85D75]" />
+                <div>
+                  <span className="font-semibold text-[#F5F2EE]">
+                    {toy.connected ? toy.name : 'Bluetooth Toy (LoveSpouse / Generic)'}
+                  </span>
+                  <span className="ml-2 font-mono-tabular text-[11px] text-[#E8C5A5]">
+                    Live: {toyEnabled && toyAutoSyncVideo ? `${toy.currentOutput}%` : 'Paused'}
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onToggleToyEnabled(!toyEnabled)}
+                  className={`min-h-[34px] rounded-lg px-3 py-1 text-xs font-semibold cursor-pointer ${
+                    toyEnabled
+                      ? 'bg-[#E85D75] text-white'
+                      : 'border border-white/15 bg-[#1B1721] text-[#D3CDD9]'
+                  }`}
+                >
+                  {toyEnabled ? 'Vibrate ON' : 'Vibrate OFF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleToyAutoSyncVideo(!toyAutoSyncVideo)}
+                  className={`min-h-[34px] rounded-lg border px-3 py-1 text-xs font-medium cursor-pointer ${
+                    toyAutoSyncVideo
+                      ? 'border-[#E8C5A5]/60 bg-[#E8C5A5]/15 text-[#E8C5A5]'
+                      : 'border-white/10 bg-[#0D0C0F] text-[#A099A8]'
+                  }`}
+                >
+                  {toyAutoSyncVideo ? 'Auto-Sync Audio: ON' : 'Auto-Sync Audio: OFF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onTestToyPulse(Math.max(40, toyIntensityScale))}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-white/15 bg-[#1B1721] px-2.5 py-1 text-xs text-[#F5F2EE] hover:bg-[#261F2D] cursor-pointer"
+                >
+                  <Waves className="h-3.5 w-3.5 text-[#E85D75]" /> Test
+                </button>
+                <button
+                  type="button"
+                  onClick={onStopToy}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-white/15 bg-[#1B1721] px-2.5 py-1 text-xs text-[#F47286] hover:bg-[#2A1720] cursor-pointer"
+                >
+                  <Square className="h-3 w-3 fill-current" /> Stop
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenToys}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#E85D75]/45 bg-[#E85D75]/15 px-3 py-1 text-xs font-semibold text-[#F5F2EE] hover:bg-[#E85D75]/25 cursor-pointer"
+                >
+                  <Bluetooth className="h-3.5 w-3.5 text-[#E8C5A5]" />
+                  <span>{toy.connected ? 'Manage' : 'Connect Toy'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3">
+              <div className="mb-1 flex items-center justify-between text-xs">
+                <span className="text-[#A099A8]">
+                  Toy Vibration Intensity (auto-synced to video audio peaks)
+                </span>
+                <span className="font-mono-tabular text-[#E85D75]">{toyIntensityScale}%</span>
+              </div>
+              <input
+                aria-label="Video player Bluetooth toy vibration intensity"
+                type="range"
+                min={1}
+                max={100}
+                value={toyIntensityScale}
+                onChange={(e) => onChangeToyIntensity(Number(e.target.value))}
+                className="resona-slider w-full"
+              />
+            </div>
+          </div>
+        )}
 
         {videoError && (
           <div className="border-t border-[#F47286]/30 bg-[#251319] px-5 py-3 text-xs text-[#F47286]">
@@ -990,22 +1056,115 @@ export function VideoModeView({
         </div>
       </section>
 
-      {/* Optional Add-On 2 (₱350/yr · 20s/week): AI Teasing Video Generator */}
+      {/* Channel C: Native Bluetooth Toy (LoveSpouse, Lovense, We-Vibe & Generic App Toys) */}
+      <section className="rounded-3xl border border-[#E85D75]/30 bg-[#16141A] p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#E85D75]/15">
+              <Vibrate className="h-5 w-5 text-[#E85D75]" />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-[#F5F2EE]">
+                Bluetooth Toy · LoveSpouse &amp; Generic App Toys
+              </h3>
+              <p className="text-[11px] text-[#A099A8]">
+                Native BLE control replacing external Android apps · Auto-syncs to video player audio
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {toy.onlineRegistered && (
+              <span className="inline-flex items-center gap-1 rounded-xl border border-[#E8C5A5]/30 bg-[#E8C5A5]/10 px-2.5 py-1 text-[11px] font-medium text-[#E8C5A5]">
+                <Cloud className="h-3.5 w-3.5" /> Registered Online
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#0D0C0F] px-2.5 py-1 font-mono-tabular text-xs text-[#E85D75]">
+              <Waves className="h-3.5 w-3.5" />
+              {toyEnabled && toy.connected ? `${toy.currentOutput}%` : '0%'}
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-4 md:grid-cols-12 md:items-center">
+          <div className="md:col-span-5">
+            <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#0D0C0F] px-3 py-2.5 text-xs">
+              <div className="min-w-0">
+                <div className="font-medium text-[#F5F2EE] truncate">
+                  {toy.connected ? toy.name : 'No Bluetooth toy paired yet'}
+                </div>
+                <div className="mt-0.5 text-[11px] text-[#8F8898] truncate">
+                  {toy.connected
+                    ? `${toy.brand} · ${toy.statusNote}`
+                    : 'Supports LoveSpouse, Lovense, We-Vibe & generic BLE'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenToys}
+                className="ml-2 shrink-0 inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#E85D75] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#d94d66] cursor-pointer"
+              >
+                <Bluetooth className="h-3 w-3" />
+                {toy.connected ? 'Manage' : 'Connect'}
+              </button>
+            </div>
+          </div>
+
+          <div className="md:col-span-4">
+            <div className="mb-1 flex items-center justify-between text-xs">
+              <span className="text-[#A099A8]">Toy Intensity Cap</span>
+              <span className="font-mono-tabular text-[#E85D75]">{toyIntensityScale}%</span>
+            </div>
+            <input
+              aria-label="Bluetooth toy intensity cap in video mode"
+              type="range"
+              min={1}
+              max={100}
+              value={toyIntensityScale}
+              onChange={(e) => onChangeToyIntensity(Number(e.target.value))}
+              className="resona-slider w-full"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 md:col-span-3 md:justify-end">
+            <button
+              type="button"
+              onClick={() => onToggleToyAutoSyncVideo(!toyAutoSyncVideo)}
+              className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                toyAutoSyncVideo
+                  ? 'border-[#E8C5A5]/50 bg-[#E8C5A5]/15 text-[#E8C5A5]'
+                  : 'border-white/10 bg-[#0D0C0F] text-[#A099A8]'
+              }`}
+            >
+              {toyAutoSyncVideo ? 'Auto-Sync ON' : 'Auto-Sync OFF'}
+            </button>
+            <button
+              type="button"
+              onClick={onStopToy}
+              className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-white/10 bg-[#0D0C0F] px-3 py-1.5 text-xs font-medium text-[#F47286] hover:bg-[#2A1720] cursor-pointer"
+            >
+              <Square className="h-3 w-3 fill-current" /> Stop
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Free Teasing AI Video Generator (all users) */}
       <section className="overflow-hidden rounded-3xl border border-[#E8C5A5]/25 bg-[#16141A] p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
               <Film className="h-4 w-4 text-[#E85D75]" />
               <h3 className="text-sm font-semibold text-[#F5F2EE]">
-                02. Optional Add-On 2 · Teasing AI Video Generator (₱350 / year)
+                02. Free Teasing AI Video Generator (20s · Free for All Users)
               </h3>
             </div>
             <p className="mt-1 text-xs text-[#A099A8]">
-              Your own device videos above are always unlimited with the ₱250 pass. Add this optional AI pack to generate 20s/week of custom teasing AI clips for 1 year.
+              Both local device videos and the teasing AI video studio are completely free for all users—with live Smartwatch, Earbud, and Bluetooth sex toy audio-sync.
             </p>
           </div>
           <div className="font-mono-tabular text-xs text-[#E8C5A5]">
-            Week {currentWeek}/52 · {remainingWeeklySeconds}s / {session.videoSecondsWeeklyLimit}s left
+            Week {currentWeek}/52 · Free &amp; Unlimited
           </div>
         </div>
 
@@ -1027,19 +1186,13 @@ export function VideoModeView({
             />
             <button
               type="button"
-              disabled={generatingTease || unlockingVideoPack}
+              disabled={generatingTease}
               onClick={() => void handleGenerateTeaseVideo()}
               className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#E85D75] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d94d66] disabled:opacity-60 cursor-pointer whitespace-nowrap"
             >
               <Sparkles className="h-4 w-4" />
               <span>
-                {unlockingVideoPack
-                  ? 'Unlocking Add-On 2...'
-                  : generatingTease
-                  ? 'Choreographing 20s...'
-                  : session.addOnVideoUnlocked
-                  ? 'Generate 20s Tease Video'
-                  : 'Unlock Add-On 2 · ₱350/yr'}
+                {generatingTease ? 'Choreographing 20s...' : 'Generate 20s Tease Video'}
               </span>
             </button>
           </div>

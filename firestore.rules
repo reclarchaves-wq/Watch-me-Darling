@@ -92,6 +92,77 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRegisteredToy(data) {
+      return data.keys().hasAll([
+          'id',
+          'uid',
+          'name',
+          'brand',
+          'protocol',
+          'serviceUuid',
+          'characteristicUuid',
+          'companionApp',
+          'intensityCap',
+          'autoSyncVideo',
+          'remotePartnerAllowed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'uid',
+          'name',
+          'brand',
+          'protocol',
+          'serviceUuid',
+          'characteristicUuid',
+          'companionApp',
+          'equipmentCode',
+          'intensityCap',
+          'autoSyncVideo',
+          'remotePartnerAllowed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 48
+        && data.brand is string
+        && data.brand.size() >= 1
+        && data.brand.size() <= 40
+        && data.protocol in [
+          'lovespouse',
+          'lovense',
+          'wevibe',
+          'uart-generic',
+          'generic-ble',
+          'remote-relay'
+        ]
+        && data.serviceUuid is string
+        && data.serviceUuid.size() <= 64
+        && data.characteristicUuid is string
+        && data.characteristicUuid.size() <= 64
+        && data.companionApp is string
+        && data.companionApp.size() <= 48
+        && (!('equipmentCode' in data) || (
+          data.equipmentCode is string
+          && data.equipmentCode.size() <= 24
+          && data.equipmentCode.matches('^[a-zA-Z0-9\\-]*$')
+        ))
+        && data.intensityCap is int
+        && data.intensityCap >= 1
+        && data.intensityCap <= 100
+        && data.autoSyncVideo is bool
+        && data.remotePartnerAllowed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if isVerifiedUser() && resource.data.uid == request.auth.uid;
@@ -140,6 +211,44 @@ service cloud.firestore {
           ]);
 
         allow delete: if false;
+      }
+
+      match /toys/{toyId} {
+        allow get: if isValidId(userId) && isValidId(toyId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(toyId)
+          && isOwner(userId)
+          && isValidRegisteredToy(incoming())
+          && incoming().id == toyId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(toyId)
+          && isOwner(userId)
+          && isValidRegisteredToy(incoming())
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'brand',
+            'protocol',
+            'serviceUuid',
+            'characteristicUuid',
+            'companionApp',
+            'equipmentCode',
+            'intensityCap',
+            'autoSyncVideo',
+            'remotePartnerAllowed',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(toyId) && isOwner(userId);
       }
     }
   }

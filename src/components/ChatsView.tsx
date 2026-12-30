@@ -1,4 +1,4 @@
-import { Download, HeartHandshake, Image as ImageIcon, Lock, Send, Sparkles, Waves } from 'lucide-react';
+import { Bluetooth, Download, HeartHandshake, Image as ImageIcon, Lock, Send, Sparkles, Square, Vibrate, Waves } from 'lucide-react';
 import { useState } from 'react';
 import { renderChatVisualToDataUrl } from '../engines/sensoryMediaRenderer.ts';
 import type {
@@ -8,6 +8,7 @@ import type {
   RoomChatMessage,
   SubscriptionSession,
   SuggestedPulse,
+  ToyConnectionState,
 } from '../types.ts';
 
 interface ChatsViewProps {
@@ -21,6 +22,14 @@ interface ChatsViewProps {
   session: SubscriptionSession;
   onActivateAddOn: (addOnId: AddOnId) => Promise<void>;
   onOpenMembership: () => void;
+  toy: ToyConnectionState;
+  toyEnabled: boolean;
+  toyIntensityScale: number;
+  onChangeToyIntensity: (val: number) => void;
+  toySyncAiChats: boolean;
+  onToggleToySyncAiChats: (val: boolean) => void;
+  onOpenToys: () => void;
+  onStopToy: () => void;
 }
 
 const QUICK_PULSE_ATTACHMENTS: SuggestedPulse[] = [
@@ -58,6 +67,14 @@ export function ChatsView({
   session,
   onActivateAddOn,
   onOpenMembership,
+  toy,
+  toyEnabled,
+  toyIntensityScale,
+  onChangeToyIntensity,
+  toySyncAiChats,
+  onToggleToySyncAiChats,
+  onOpenToys,
+  onStopToy,
 }: ChatsViewProps) {
   const [channel, setChannel] = useState<'partner' | 'ai'>('partner');
 
@@ -87,6 +104,8 @@ export function ChatsView({
   const [activatingImgPack, setActivatingImgPack] = useState(false);
 
   const isLifetimeUnlocked = planId === 'lifetime';
+  const hasAiAccess = isLifetimeUnlocked || toy.connected;
+  const toyChatActive = toy.connected && toyEnabled && toySyncAiChats;
 
   const handleSendRoom = (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,7 +120,7 @@ export function ChatsView({
     const prompt = aiInput.trim();
     if (!prompt || aiLoading) return;
 
-    if (!isLifetimeUnlocked) {
+    if (!hasAiAccess) {
       onOpenMembership();
       return;
     }
@@ -152,6 +171,9 @@ export function ChatsView({
           },
         ]);
       } else {
+        if (data.suggestedPulse && toyChatActive) {
+          onPlayPulse(data.suggestedPulse);
+        }
         setAiMessages((prev) => [
           ...prev,
           {
@@ -318,6 +340,71 @@ export function ChatsView({
         </div>
       </div>
 
+      {/* Bluetooth Toy Sync Bar for AI Concierge & Partner Chat */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E85D75]/25 bg-[#16141A] px-4 py-3 text-xs">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Vibrate className={`h-4 w-4 shrink-0 ${toyChatActive ? 'text-[#E85D75]' : 'text-[#8F8898]'}`} />
+          <div className="min-w-0">
+            <div className="font-semibold text-[#F5F2EE] truncate">
+              {toy.connected ? `${toy.name} · Chat & AI Pulse Sync` : 'Bluetooth Toy · AI & Partner Chat Ready'}
+            </div>
+            <div className="text-[11px] text-[#A099A8]">
+              {toy.connected
+                ? toyChatActive
+                  ? `Live output: ${toy.currentOutput}% · Auto-pulses on AI replies & chat pulse notes`
+                  : 'Chat sync paused — turn on below to pulse with AI & partner messages'
+                : 'Connect LoveSpouse or any generic BLE toy to pulse with AI Concierge & Partner Chat'}
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {toy.connected && (
+            <>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  aria-label="Toy intensity for chats"
+                  min={1}
+                  max={100}
+                  value={toyIntensityScale}
+                  onChange={(e) => onChangeToyIntensity(Number(e.target.value))}
+                  className="resona-slider w-20"
+                />
+                <span className="font-mono-tabular text-[11px] text-[#E8C5A5] w-8 text-right">
+                  {toyIntensityScale}%
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onToggleToySyncAiChats(!toySyncAiChats)}
+                className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                  toySyncAiChats
+                    ? 'border-[#E85D75] bg-[#E85D75]/20 text-[#F5F2EE]'
+                    : 'border-white/10 bg-[#0D0C0F] text-[#A099A8]'
+                }`}
+              >
+                {toySyncAiChats ? 'Chat Sync ON' : 'Chat Sync OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={onStopToy}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-white/15 bg-[#0D0C0F] px-2.5 py-1 text-[11px] text-[#F47286] hover:bg-[#2A1720] cursor-pointer"
+              >
+                <Square className="h-3 w-3 fill-current" /> Stop
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={onOpenToys}
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#E85D75] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#d94d66] cursor-pointer whitespace-nowrap"
+          >
+            <Bluetooth className="h-3.5 w-3.5" />
+            <span>{toy.connected ? 'Manage Toy' : 'Connect Toy'}</span>
+          </button>
+        </div>
+      </div>
+
       {channel === 'partner' ? (
         <section className="flex h-[520px] flex-col overflow-hidden rounded-3xl border border-white/[0.08] bg-[#16141A]">
           <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5 text-xs text-[#A099A8]">
@@ -436,28 +523,42 @@ export function ChatsView({
         </section>
       ) : (
         <section className="relative flex h-[520px] flex-col overflow-hidden rounded-3xl border border-white/[0.08] bg-[#16141A]">
-          {!isLifetimeUnlocked && (
+          {!hasAiAccess && (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#0D0C0F]/88 backdrop-blur-sm p-6 text-center">
               <Lock className="h-8 w-8 text-[#E8C5A5]" />
               <h2 className="font-display mt-3 text-xl font-medium text-[#F5F2EE]">
-                Couple AI Concierge · ₱250 Lifetime
+                Couple AI Concierge · ₱250 Lifetime or Bluetooth Toy
               </h2>
               <p className="mt-1.5 max-w-md text-xs text-[#A099A8] leading-relaxed">
-                Get personalized distant-lover conversation prompts and AI-composed smartwatch vibration patterns tailored to your music and mood.
+                Get personalized distant-lover conversation prompts and AI-composed vibration patterns for your smartwatch and Bluetooth sex toy.
               </p>
-              <button
-                type="button"
-                onClick={onOpenMembership}
-                className="mt-4 min-h-[44px] rounded-xl bg-[#E85D75] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#d94d66] cursor-pointer"
-              >
-                Unlock ₱250 Lifetime Pass
-              </button>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={onOpenToys}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#E85D75] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#d94d66] cursor-pointer"
+                >
+                  <Bluetooth className="h-4 w-4" />
+                  <span>Connect Bluetooth Toy</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenMembership}
+                  className="min-h-[44px] rounded-xl border border-white/15 bg-[#1B1721] px-4 py-2.5 text-xs font-semibold text-[#E8C5A5] hover:bg-[#25202E] cursor-pointer"
+                >
+                  Unlock ₱250 Lifetime Pass
+                </button>
+              </div>
             </div>
           )}
 
           <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5 text-xs text-[#A099A8]">
             <span>AI Vibe &amp; Pulse Composer</span>
-            <span>Generates playable watch rhythms</span>
+            <span>
+              {toyChatActive
+                ? `Auto-syncing replies to ${toy.name}`
+                : 'Generates playable watch & toy rhythms'}
+            </span>
           </div>
 
           <div className="flex-1 space-y-4 overflow-y-auto p-5">
@@ -506,7 +607,10 @@ export function ChatsView({
                     >
                       <span className="flex items-center gap-2">
                         <Waves className="h-4 w-4 text-[#E85D75]" />
-                        <span>Play &ldquo;{msg.suggestedPulse.label}&rdquo;</span>
+                        <span>
+                          Play &ldquo;{msg.suggestedPulse.label}&rdquo;
+                          {toyChatActive ? ' (Watch + Toy)' : ''}
+                        </span>
                       </span>
                       <span className="font-mono-tabular text-[#E8C5A5]">
                         {msg.suggestedPulse.baseHz} Hz · {msg.suggestedPulse.intensity}%

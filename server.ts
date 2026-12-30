@@ -11,7 +11,30 @@ import { GoogleGenAI, Type } from '@google/genai';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT || 3000);
+function getCliArg(flag: string): string | undefined {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === flag && args[i + 1]) {
+      return args[i + 1];
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      return arg.slice(flag.length + 1);
+    }
+  }
+  return undefined;
+}
+
+const cliPort = getCliArg('--port');
+const cliHost = getCliArg('--host');
+const envPort = process.env.PORT;
+const resolvedPort =
+  cliPort ??
+  (envPort && envPort !== process.env.NGINX_PORT
+    ? envPort
+    : process.env.DEFAULT_APP_PORT || '3000');
+const PORT = Number(resolvedPort) || 3000;
+const HOST = cliHost || '0.0.0.0';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 // Ephemeral HMAC signing key when SESSION_SECRET is not explicitly provided
@@ -69,6 +92,7 @@ const SUBSCRIPTION_PLANS: PlanDefinition[] = [
     pricePhp: 0,
     billingLabel: 'Preview access',
     features: [
+      'Free Video Player: Unlimited device videos, Bluetooth toy sync & Teasing AI Video Studio',
       'Solo Mode with 3 curated sensory soundscapes',
       '10 complimentary Solo AI Intimate Chat messages',
       'Sub-bass smartwatch pulse preview',
@@ -78,22 +102,22 @@ const SUBSCRIPTION_PLANS: PlanDefinition[] = [
       soloModeFull: false,
       coupleModeFull: false,
       dualDeviceRouting: false,
-      videoPulseSync: false,
+      videoPulseSync: true,
       hdHapticCurves: false,
     },
   },
   {
     id: 'lifetime',
     name: 'Lifetime Membership',
-    tagline: 'First payment of ₱250 upon download — unlimited Solo Mode, Couple Mode & Device Video Mode.',
+    tagline: 'First payment of ₱250 upon download — unlimited Solo Mode, Couple Mode & AI Chat (Video Player is free for all users).',
     pricePhp: 250,
     billingLabel: 'first payment · lifetime unlimited',
     features: [
-      'Unlimited Video Mode: Browse device video files & play with Watch vibration + Earbud audio',
       'Full Solo Mode + Unlimited Solo AI Intimate Chat',
       'Full Couple Mode: Remote XY Touchpad, QR Pairing & Partner Chat',
       'Simultaneous Earbuds (Audio Only) + Smartwatch (Vibration Only)',
       'All 4 HD haptic conversion curves & Live Voice-to-Pulse',
+      'Includes free unlimited Video Player & Teasing AI Video Studio',
     ],
     entitlements: {
       soloModeFull: true,
@@ -117,19 +141,6 @@ const ADD_ON_PACKAGES: AddOnDefinition[] = [
       'Composes lighting mood, palette & tactile pulse pairing',
       'High-resolution 1024×1024 downloadable artwork',
       'Includes 52 weekly creative mood themes',
-    ],
-  },
-  {
-    id: 'video-pack',
-    name: 'Add-On 2 · Teasing AI Video Generator (20s / Week)',
-    pricePhp: 350,
-    billingLabel: 'per year (52 weeks)',
-    tagline: 'Optional AI generator creating 20 seconds/week of teasing videos for 1 year (your own device videos remain unlimited in the ₱250 pass).',
-    features: [
-      '20 seconds of custom teasing AI video every week for 52 weeks',
-      'Beat-locked smartwatch pulse choreography built into every second',
-      'Fresh weekly creative teaser drop delivered once per week for 1 year',
-      'Downloadable WebM video loop + partner watch-party sync',
     ],
   },
 ];
@@ -198,7 +209,7 @@ function serializeSessionResponse(record: ActiveSubscription, token: string | nu
     planId: record.planId,
     active: record.planId === 'lifetime',
     addOnImageUnlocked: record.addOnImageUnlocked,
-    addOnVideoUnlocked: record.addOnVideoUnlocked,
+    addOnVideoUnlocked: true,
     videoSecondsUsedThisWeek: usedThisWeek,
     videoSecondsWeeklyLimit: VIDEO_WEEKLY_LIMIT_SECONDS,
     currentWeekNumber,
@@ -334,7 +345,7 @@ async function startServer() {
           {
             planId: 'free',
             addOnImageUnlocked: false,
-            addOnVideoUnlocked: false,
+            addOnVideoUnlocked: true,
             videoSecondsUsedByWeek: {},
             expiresAt: null,
           },
@@ -369,7 +380,7 @@ async function startServer() {
       : {
           planId: 'free',
           addOnImageUnlocked: false,
-          addOnVideoUnlocked: false,
+          addOnVideoUnlocked: true,
           videoSecondsUsedByWeek: {},
           expiresAt: null,
         };
@@ -688,34 +699,14 @@ async function startServer() {
     }
   });
 
-  // Add-On 2 (₱350/yr): Generate Teasing 20-Second Weekly AI Video Storyboard (20s/week for 52 weeks)
+  // Free for all users: Generate Teasing 20-Second AI Video Storyboard
   app.post('/api/ai/generate-tease-video', async (req, res) => {
     const authHeader = req.headers.authorization;
     const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : undefined;
     const verifiedSub = verifySubscriptionToken(token);
-
-    if (!verifiedSub || !verifiedSub.addOnVideoUnlocked) {
-      return res.status(402).json({
-        error:
-          'Unlock Add-On 2 (₱350/yr) to generate 20 seconds of teasing AI sensory video every week for 1 year.',
-        addOnRequired: 'video-pack',
-      });
-    }
-
     const weekNumber = getCurrentWeekOfYear();
-    const usedSoFar = Number(verifiedSub.videoSecondsUsedByWeek[weekNumber] ?? 0);
-    const remaining = Math.max(0, VIDEO_WEEKLY_LIMIT_SECONDS - usedSoFar);
+    const usedSoFar = Number(verifiedSub?.videoSecondsUsedByWeek[weekNumber] ?? 0);
     const requestedDuration = 20;
-
-    if (remaining < requestedDuration) {
-      return res.status(402).json({
-        error: `You have used your ${VIDEO_WEEKLY_LIMIT_SECONDS}s teasing video quota for Week ${weekNumber} of 52. Your next 20s drop unlocks next week.`,
-        quotaExhausted: true,
-        videoSecondsUsedThisWeek: usedSoFar,
-        videoSecondsWeeklyLimit: VIDEO_WEEKLY_LIMIT_SECONDS,
-        currentWeekNumber: weekNumber,
-      });
-    }
 
     if (!ai) {
       return res.status(503).json({
@@ -827,29 +818,34 @@ async function startServer() {
         };
       });
 
-      // Deduct the 20-second weekly quota and issue updated signed token
-      const updatedRecord: ActiveSubscription = {
-        ...verifiedSub,
-        videoSecondsUsedByWeek: {
-          ...verifiedSub.videoSecondsUsedByWeek,
-          [weekNumber]: usedSoFar + requestedDuration,
-        },
+      const videoPayload = {
+        id: `vid-${Date.now()}`,
+        title: sanitizeText(parsed.title, 48) || `Week ${weekNumber} Tease`,
+        weekNumber,
+        durationSeconds: requestedDuration,
+        palette,
+        scenes,
+        createdAt: Date.now(),
       };
-      const updatedToken = signSubscriptionToken(updatedRecord);
-      activeTokens.set(updatedToken, updatedRecord);
 
-      return res.json({
-        video: {
-          id: `vid-${Date.now()}`,
-          title: sanitizeText(parsed.title, 48) || `Week ${weekNumber} Tease`,
-          weekNumber,
-          durationSeconds: requestedDuration,
-          palette,
-          scenes,
-          createdAt: Date.now(),
-        },
-        session: serializeSessionResponse(updatedRecord, updatedToken),
-      });
+      if (verifiedSub) {
+        const updatedRecord: ActiveSubscription = {
+          ...verifiedSub,
+          addOnVideoUnlocked: true,
+          videoSecondsUsedByWeek: {
+            ...verifiedSub.videoSecondsUsedByWeek,
+            [weekNumber]: usedSoFar + requestedDuration,
+          },
+        };
+        const updatedToken = signSubscriptionToken(updatedRecord);
+        activeTokens.set(updatedToken, updatedRecord);
+        return res.json({
+          video: videoPayload,
+          session: serializeSessionResponse(updatedRecord, updatedToken),
+        });
+      }
+
+      return res.json({ video: videoPayload });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to generate teasing AI video.';
       return res.status(502).json({ error: `Video Generator error: ${msg}` });
@@ -1045,6 +1041,35 @@ async function startServer() {
             frequencyHz: Math.round(clampNumber(msg.frequencyHz, 20, 220, 60)),
             pattern,
             sourceMode: sanitizeText(msg.sourceMode, 16) || 'control',
+            timestamp: Date.now(),
+          },
+          memberId
+        );
+        return;
+      }
+
+      if (type === 'toy:pulse') {
+        const sender = room.members.get(memberId);
+        const validProtocols = new Set([
+          'lovespouse',
+          'lovense',
+          'wevibe',
+          'uart-generic',
+          'generic-ble',
+          'remote-relay',
+        ]);
+        const protocol = validProtocols.has(String(msg.protocol))
+          ? String(msg.protocol)
+          : 'generic-ble';
+        broadcastToRoom(
+          room,
+          {
+            type: 'toy:pulse',
+            senderId: memberId,
+            senderName: sender?.name || 'Partner',
+            intensity: Math.round(clampNumber(msg.intensity, 0, 100, 0)),
+            frequencyHz: Math.round(clampNumber(msg.frequencyHz, 20, 220, 60)),
+            protocol,
             timestamp: Date.now(),
           },
           memberId
@@ -1253,8 +1278,8 @@ async function startServer() {
     }
   }
 
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Watch me Darling server listening on http://0.0.0.0:${PORT}`);
+  server.listen(PORT, HOST, () => {
+    console.log(`Watch me Darling server listening on http://${HOST}:${PORT}`);
   });
 }
 

@@ -14,6 +14,7 @@ import { QrPairingModal } from './components/QrPairingModal.tsx';
 import { SmartwatchQrModal } from './components/SmartwatchQrModal.tsx';
 import { SoloModeView } from './components/SoloModeView.tsx';
 import { TopBar } from './components/TopBar.tsx';
+import { ToyBridgeModal } from './components/ToyBridgeModal.tsx';
 import { VideoModeView } from './components/VideoModeView.tsx';
 import { WatchHapticVisualizer } from './components/WatchHapticVisualizer.tsx';
 import { WatchReceiverView } from './components/WatchReceiverView.tsx';
@@ -35,9 +36,23 @@ import {
   triggerCompanionTestAlert,
 } from './engines/bluetoothBridge.ts';
 import {
+  autoReconnectSavedBleToy,
+  dispatchToyPulse,
+  emergencyStopToy,
+  isToyWebBluetoothSupported,
+  loadActiveToyState,
+  loadLocalSavedToys,
+  saveLocalSavedToys,
+  setToyRelaySender,
+} from './engines/toyBridge.ts';
+import {
   auth,
+  deleteRegisteredToyOnline,
   isUserContactVerified,
+  listRegisteredToys,
   loadVerifiedUserProfile,
+  registerToyOnline,
+  updateRegisteredToyOnline,
   type VerifiedAccountProfile,
 } from './firebase.ts';
 import {
@@ -57,11 +72,13 @@ import type {
   PlanTierId,
   PlatformType,
   PulsePattern,
+  RegisteredToyRecord,
   RoomChatMessage,
   SoundscapeTrack,
   SubscriptionPlan,
   SubscriptionSession,
   SuggestedPulse,
+  ToyConnectionState,
   WatchDeviceState,
 } from './types.ts';
 
@@ -119,6 +136,36 @@ function getInitialWatchSetupDone(): boolean {
   }
 }
 
+interface ToyFeaturePrefs {
+  autoSyncVideo: boolean;
+  syncAiChats: boolean;
+  syncSolo: boolean;
+  allowPartnerRemote: boolean;
+}
+
+function loadToyFeaturePrefs(): ToyFeaturePrefs {
+  const defaults: ToyFeaturePrefs = {
+    autoSyncVideo: true,
+    syncAiChats: true,
+    syncSolo: true,
+    allowPartnerRemote: true,
+  };
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const raw = window.localStorage.getItem('wmd_toy_features_v1');
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<ToyFeaturePrefs>;
+    return {
+      autoSyncVideo: parsed.autoSyncVideo !== false,
+      syncAiChats: parsed.syncAiChats !== false,
+      syncSolo: parsed.syncSolo !== false,
+      allowPartnerRemote: parsed.allowPartnerRemote !== false,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
 export default function App() {
   const initialBoot = getInitialRoomAndMode();
   const [ageVerified18Plus, setAgeVerified18Plus] = useState<boolean>(getInitialAgeVerified);
@@ -169,6 +216,8 @@ export default function App() {
     return window.innerWidth > window.innerHeight;
   });
   const [devicesOpen, setDevicesOpen] = useState(false);
+  const [toysOpen, setToysOpen] = useState(false);
+  const [videoPickerSignal, setVideoPickerSignal] = useState(0);
   const [qrOpen, setQrOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
 
@@ -233,6 +282,14 @@ export default function App() {
           .catch(() => {
             // Structured error already logged inside loadVerifiedUserProfile
           });
+        void listRegisteredToys(user)
+          .then((onlineToys) => {
+            setRegisteredToys(onlineToys);
+            saveLocalSavedToys(onlineToys);
+          })
+          .catch(() => {
+            // Structured error already logged inside listRegisteredToys
+          });
       } else {
         setAccountProfile(null);
       }
@@ -269,16 +326,75 @@ export default function App() {
     balance: 0,
   });
 
-  // Silently re-establish BLE GATT link to remembered S9 Ultra / smartwatch on launch
+  // Paired Bluetooth Adult Toy State (LoveSpouse, Lovense, We-Vibe & Generic App Toys)
+  const [toy, setToy] = useState<ToyConnectionState>(() => {
+    const saved = loadActiveToyState();
+    if (saved) return saved;
+    return {
+      connected: false,
+      activeToyId: null,
+      name: 'Bluetooth Toy',
+      brand: 'LoveSpouse / Generic',
+      protocol: 'lovespouse',
+      serviceUuid: '',
+      characteristicUuid: '',
+      companionApp: 'Love Spouse App',
+      batteryLevel: null,
+      statusNote: 'Not paired — connect BLE or select a toy',
+      onlineRegistered: false,
+      currentOutput: 0,
+    };
+  });
+  const [toyEnabled, setToyEnabled] = useState(true);
+  const [toyIntensityScale, setToyIntensityScale] = useState(78);
+  const initialToyPrefs = loadToyFeaturePrefs();
+  const [toyAutoSyncVideo, setToyAutoSyncVideo] = useState(initialToyPrefs.autoSyncVideo);
+  const [toySyncAiChats, setToySyncAiChats] = useState(initialToyPrefs.syncAiChats);
+  const [toySyncSolo, setToySyncSolo] = useState(initialToyPrefs.syncSolo);
+  const [toyAllowPartnerRemote, setToyAllowPartnerRemote] = useState(
+    initialToyPrefs.allowPartnerRemote
+  );
+  const [registeredToys, setRegisteredToys] = useState<RegisteredToyRecord[]>(() =>
+    loadLocalSavedToys()
+  );
+
+  useEffect(() => {
+    try {
+      const prefs: ToyFeaturePrefs = {
+        autoSyncVideo: toyAutoSyncVideo,
+        syncAiChats: toySyncAiChats,
+        syncSolo: toySyncSolo,
+        allowPartnerRemote: toyAllowPartnerRemote,
+      };
+      window.localStorage.setItem('wmd_toy_features_v1', JSON.stringify(prefs));
+    } catch {
+      // Ignore storage error
+    }
+  }, [toyAutoSyncVideo, toySyncAiChats, toySyncSolo, toyAllowPartnerRemote]);
+
+  // Silently re-establish BLE GATT link to remembered S9 Ultra / smartwatch & Bluetooth toy on launch
   useEffect(() => {
     let cancelled = false;
-    const saved = loadRememberedWatchConfig();
-    if (!saved || !isWebBluetoothSupported()) return;
-    void autoReconnectSavedBleWatch(saved.name).then((reconnected) => {
-      if (!cancelled && reconnected) {
-        setWatch(reconnected);
-      }
-    });
+    const savedWatch = loadRememberedWatchConfig();
+    if (savedWatch && isWebBluetoothSupported()) {
+      void autoReconnectSavedBleWatch(savedWatch.name).then((reconnected) => {
+        if (!cancelled && reconnected) {
+          setWatch(reconnected);
+        }
+      });
+    }
+    const savedToy = loadActiveToyState();
+    if (savedToy && isToyWebBluetoothSupported()) {
+      void autoReconnectSavedBleToy(savedToy.name).then((reconnectedToy) => {
+        if (!cancelled && reconnectedToy) {
+          setToy((prev) => ({
+            ...reconnectedToy,
+            activeToyId: prev.activeToyId || reconnectedToy.activeToyId,
+            onlineRegistered: prev.onlineRegistered,
+          }));
+        }
+      });
+    }
     return () => {
       cancelled = true;
     };
@@ -350,7 +466,7 @@ export default function App() {
     planId: 'free',
     active: false,
     addOnImageUnlocked: false,
-    addOnVideoUnlocked: false,
+    addOnVideoUnlocked: true,
     videoSecondsUsedThisWeek: 0,
     videoSecondsWeeklyLimit: 20,
     currentWeekNumber: getCurrentWeekOfYear(),
@@ -390,9 +506,25 @@ export default function App() {
   vibrateRef.current = vibrateEnabled;
   const broadcastAudioRef = useRef(broadcastAudioToPartner);
   broadcastAudioRef.current = broadcastAudioToPartner;
+  const toyRef = useRef(toy);
+  toyRef.current = toy;
+  const toyEnabledRef = useRef(toyEnabled);
+  toyEnabledRef.current = toyEnabled;
+  const toyIntensityRef = useRef(toyIntensityScale);
+  toyIntensityRef.current = toyIntensityScale;
+  const toyAutoSyncVideoRef = useRef(toyAutoSyncVideo);
+  toyAutoSyncVideoRef.current = toyAutoSyncVideo;
+  const toySyncAiChatsRef = useRef(toySyncAiChats);
+  toySyncAiChatsRef.current = toySyncAiChats;
+  const toySyncSoloRef = useRef(toySyncSolo);
+  toySyncSoloRef.current = toySyncSolo;
+  const toyAllowPartnerRef = useRef(toyAllowPartnerRemote);
+  toyAllowPartnerRef.current = toyAllowPartnerRemote;
   const lastWsPulseSentRef = useRef(0);
+  const lastToyUiSyncRef = useRef(0);
+  const lastToyUiValRef = useRef(0);
 
-  // Subscribe to Web Audio -> Haptic frame engine
+  // Subscribe to Web Audio -> Haptic frame engine (Smartwatch + Bluetooth Toy auto-sync)
   useEffect(() => {
     const unsubscribe = audioHapticEngine.subscribe((nextFrame) => {
       setFrame(nextFrame);
@@ -403,6 +535,47 @@ export default function App() {
         vibrateRef.current,
         audioHapticEngine.getHapticDelayMs()
       );
+
+      // Drive Bluetooth Toy (LoveSpouse / Lovense / We-Vibe / Generic BLE) across Video, AI Chats, Solo & Control
+      const activeToy = toyRef.current;
+      const modeAllowed =
+        nextFrame.sourceMode === 'video'
+          ? toyAutoSyncVideoRef.current
+          : nextFrame.sourceMode === 'chat'
+          ? toySyncAiChatsRef.current
+          : nextFrame.sourceMode === 'solo'
+          ? toySyncSoloRef.current
+          : toyAllowPartnerRef.current;
+
+      if (activeToy.connected && toyEnabledRef.current && modeAllowed) {
+        // Prefer unscaled burst intensity (AI chat, partner control, touch sculptor) so watch slider never dims the toy
+        const activeBurstRaw = audioHapticEngine.getActiveBurstIntensity();
+        const rawEnergy =
+          activeBurstRaw !== null
+            ? activeBurstRaw
+            : Math.min(
+                100,
+                Math.round(nextFrame.subBassEnergy * 0.72 + nextFrame.midEnergy * 0.28)
+              );
+        const toyLevel = Math.min(
+          100,
+          Math.round((rawEnergy * toyIntensityRef.current) / 100)
+        );
+        const sentLevel = dispatchToyPulse(
+          toyLevel,
+          nextFrame.frequencyHz,
+          activeToy.protocol
+        );
+        const now = performance.now();
+        if (
+          now - lastToyUiSyncRef.current >= 140 &&
+          Math.abs(sentLevel - lastToyUiValRef.current) >= 3
+        ) {
+          lastToyUiSyncRef.current = now;
+          lastToyUiValRef.current = sentLevel;
+          setToy((prev) => (prev.currentOutput === sentLevel ? prev : { ...prev, currentOutput: sentLevel }));
+        }
+      }
 
       if (
         broadcastAudioRef.current &&
@@ -425,6 +598,26 @@ export default function App() {
       }
     });
     return unsubscribe;
+  }, []);
+
+  // Forward live toy relay frames to paired WebSocket room when partner remote is enabled
+  useEffect(() => {
+    setToyRelaySender((intensity, frequencyHz, protocol) => {
+      if (
+        toyAllowPartnerRef.current &&
+        wsRef.current?.readyState === WebSocket.OPEN
+      ) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'toy:pulse',
+            intensity,
+            frequencyHz,
+            protocol,
+          })
+        );
+      }
+    });
+    return () => setToyRelaySender(null);
   }, []);
 
   const watchCodeRef = useRef(watchCode);
@@ -541,7 +734,23 @@ export default function App() {
           const senderName = String(msg.senderName || 'Partner');
           audioHapticEngine.setSourceMode('control');
           audioHapticEngine.triggerManualPulse(intensity, hz, pattern, 320, false);
+          if (toyRef.current.connected && toyEnabledRef.current && toyAllowPartnerRef.current) {
+            const scaledToy = Math.round((intensity * toyIntensityRef.current) / 100);
+            dispatchToyPulse(scaledToy, hz, toyRef.current.protocol, true);
+            setToy((prev) => ({ ...prev, currentOutput: scaledToy }));
+          }
           setLastReceivedNote(`Receiving ${intensity}% · ${hz} Hz from ${senderName}`);
+        } else if (msg.type === 'toy:pulse') {
+          if (toyRef.current.connected && toyEnabledRef.current && toyAllowPartnerRef.current) {
+            const incomingIntensity = Number(msg.intensity) || 0;
+            const hz = Number(msg.frequencyHz) || 65;
+            const scaled = Math.min(
+              100,
+              Math.round((incomingIntensity * toyIntensityRef.current) / 100)
+            );
+            dispatchToyPulse(scaled, hz, toyRef.current.protocol, true);
+            setToy((prev) => ({ ...prev, currentOutput: scaled }));
+          }
         } else if (msg.type === 'chat:message') {
           const incoming = msg.message as RoomChatMessage | undefined;
           if (!incoming) return;
@@ -834,6 +1043,101 @@ export default function App() {
     setSession(data);
   };
 
+  const handleTestToyPulse = useCallback((intensity = 72) => {
+    const clamped = Math.max(10, Math.min(100, Math.round(intensity)));
+    dispatchToyPulse(clamped, 75, toyRef.current.protocol, true);
+    setToy((prev) => ({ ...prev, currentOutput: clamped }));
+    window.setTimeout(() => {
+      dispatchToyPulse(0, 48, toyRef.current.protocol, true);
+      setToy((prev) => ({ ...prev, currentOutput: 0 }));
+    }, 650);
+  }, []);
+
+  const handleStopToy = useCallback(() => {
+    emergencyStopToy(toyRef.current.protocol);
+    setToy((prev) => ({ ...prev, currentOutput: 0 }));
+  }, []);
+
+  const handleToyConnectedGoToVideo = useCallback((nextToy: ToyConnectionState) => {
+    setToy(nextToy);
+    setToyEnabled(true);
+    setToyAutoSyncVideo(true);
+    setDevicesOpen(false);
+    setToysOpen(false);
+    setActiveMode('video');
+    setVideoPickerSignal((n) => n + 1);
+  }, []);
+
+  const handleRegisterToy = useCallback(
+    async (
+      input: Omit<RegisteredToyRecord, 'uid' | 'createdAt' | 'updatedAt' | 'onlineSynced'>
+    ) => {
+      if (firebaseUser && isUserContactVerified(firebaseUser)) {
+        const saved = await registerToyOnline(firebaseUser, input);
+        setRegisteredToys((prev) => {
+          const next = [saved, ...prev.filter((t) => t.id !== saved.id)];
+          saveLocalSavedToys(next);
+          return next;
+        });
+      } else {
+        const localRecord: RegisteredToyRecord = {
+          ...input,
+          uid: 'local',
+          updatedAt: Date.now(),
+          onlineSynced: false,
+        };
+        setRegisteredToys((prev) => {
+          const next = [localRecord, ...prev.filter((t) => t.id !== localRecord.id)];
+          saveLocalSavedToys(next);
+          return next;
+        });
+      }
+    },
+    [firebaseUser]
+  );
+
+  const handleUpdateRegisteredToy = useCallback(
+    async (
+      toyId: string,
+      patch: Partial<
+        Pick<RegisteredToyRecord, 'intensityCap' | 'autoSyncVideo' | 'remotePartnerAllowed'>
+      >
+    ) => {
+      setRegisteredToys((prev) => {
+        const next = prev.map((item) =>
+          item.id === toyId ? { ...item, ...patch, updatedAt: Date.now() } : item
+        );
+        saveLocalSavedToys(next);
+        return next;
+      });
+      if (toyRef.current.activeToyId === toyId) {
+        if (patch.intensityCap !== undefined) setToyIntensityScale(patch.intensityCap);
+        if (patch.autoSyncVideo !== undefined) setToyAutoSyncVideo(patch.autoSyncVideo);
+        if (patch.remotePartnerAllowed !== undefined) {
+          setToyAllowPartnerRemote(patch.remotePartnerAllowed);
+        }
+      }
+      if (firebaseUser && isUserContactVerified(firebaseUser)) {
+        await updateRegisteredToyOnline(firebaseUser, toyId, patch);
+      }
+    },
+    [firebaseUser]
+  );
+
+  const handleDeleteRegisteredToy = useCallback(
+    async (toyId: string) => {
+      setRegisteredToys((prev) => {
+        const next = prev.filter((item) => item.id !== toyId);
+        saveLocalSavedToys(next);
+        return next;
+      });
+      if (firebaseUser && isUserContactVerified(firebaseUser)) {
+        await deleteRegisteredToyOnline(firebaseUser, toyId);
+      }
+    },
+    [firebaseUser]
+  );
+
   const partnerConnected = members.some((m) => m.id !== selfId);
 
   if (watchPairReceiverCode) {
@@ -889,10 +1193,12 @@ export default function App() {
         activeMode={activeMode}
         onSelectMode={setActiveMode}
         onOpenDevices={() => setDevicesOpen(true)}
+        onOpenToys={() => setToysOpen(true)}
         onOpenAccount={() => setAccountModalOpen(true)}
         accountVerified={isAccountVerified}
         accountLabel={accountProfile?.displayName || firebaseUser?.displayName || undefined}
         dualLinkActive={watch.connected && earbud.connected}
+        toyConnected={toy.connected}
       />
 
       <main className="mx-auto max-w-7xl space-y-8 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
@@ -961,6 +1267,16 @@ export default function App() {
                   setWatchModalTab('bluetooth');
                   setWatchQrModalOpen(true);
                 }}
+                toy={toy}
+                toyEnabled={toyEnabled}
+                toyIntensityScale={toyIntensityScale}
+                onChangeToyIntensity={setToyIntensityScale}
+                toySyncSolo={toySyncSolo}
+                onToggleToySyncSolo={setToySyncSolo}
+                toySyncAiChats={toySyncAiChats}
+                onOpenToys={() => setToysOpen(true)}
+                onTestToyPulse={handleTestToyPulse}
+                onStopToy={handleStopToy}
               />
             )}
 
@@ -979,6 +1295,14 @@ export default function App() {
                 planId={session.planId}
                 onOpenMembership={() => setActiveMode('membership')}
                 onOpenQr={() => setQrOpen(true)}
+                toy={toy}
+                toyEnabled={toyEnabled}
+                toyIntensityScale={toyIntensityScale}
+                onChangeToyIntensity={setToyIntensityScale}
+                toyAllowPartnerRemote={toyAllowPartnerRemote}
+                onToggleToyAllowPartnerRemote={setToyAllowPartnerRemote}
+                onOpenToys={() => setToysOpen(true)}
+                onStopToy={handleStopToy}
               />
             )}
 
@@ -988,7 +1312,6 @@ export default function App() {
                 planId={session.planId}
                 session={session}
                 onSessionUpdate={setSession}
-                onActivateAddOn={handleActivateAddOn}
                 onOpenMembership={() => setActiveMode('membership')}
                 syncWithPartner={syncVideoWithPartner}
                 onToggleSyncWithPartner={setSyncVideoWithPartner}
@@ -1009,8 +1332,19 @@ export default function App() {
                   setWatchQrModalOpen(true);
                 }}
                 onOpenDevices={() => setDevicesOpen(true)}
+                onOpenToys={() => setToysOpen(true)}
                 onTestWatchVibration={handleTestWatchVibration}
                 onTestEarbudAudio={handleTestEarbudAudio}
+                toy={toy}
+                toyEnabled={toyEnabled}
+                onToggleToyEnabled={setToyEnabled}
+                toyIntensityScale={toyIntensityScale}
+                onChangeToyIntensity={setToyIntensityScale}
+                toyAutoSyncVideo={toyAutoSyncVideo}
+                onToggleToyAutoSyncVideo={setToyAutoSyncVideo}
+                onTestToyPulse={handleTestToyPulse}
+                onStopToy={handleStopToy}
+                videoPickerSignal={videoPickerSignal}
               />
             )}
 
@@ -1026,6 +1360,14 @@ export default function App() {
                 session={session}
                 onActivateAddOn={handleActivateAddOn}
                 onOpenMembership={() => setActiveMode('membership')}
+                toy={toy}
+                toyEnabled={toyEnabled}
+                toyIntensityScale={toyIntensityScale}
+                onChangeToyIntensity={setToyIntensityScale}
+                toySyncAiChats={toySyncAiChats}
+                onToggleToySyncAiChats={setToySyncAiChats}
+                onOpenToys={() => setToysOpen(true)}
+                onStopToy={handleStopToy}
               />
             )}
 
@@ -1037,6 +1379,7 @@ export default function App() {
                 onActivatePlan={handleActivatePlan}
                 onActivateAddOn={handleActivateAddOn}
                 onOpenInstall={() => setInstallOpen(true)}
+                onOpenVideo={() => setActiveMode('video')}
               />
             )}
           </div>
@@ -1064,6 +1407,7 @@ export default function App() {
               earbudVolume={earbudVolume}
               onChangeEarbudVolume={handleChangeEarbudVolume}
               onOpenDevices={() => setDevicesOpen(true)}
+              onOpenToys={() => setToysOpen(true)}
               onOpenWatchQr={() => {
                 setWatchModalTab('show');
                 setWatchQrModalOpen(true);
@@ -1076,6 +1420,10 @@ export default function App() {
               onOpenInstall={() => setInstallOpen(true)}
               onTestWatchVibration={handleTestWatchVibration}
               onTestEarbudAudio={handleTestEarbudAudio}
+              toy={toy}
+              toyEnabled={toyEnabled}
+              toyIntensityScale={toyIntensityScale}
+              onChangeToyIntensity={setToyIntensityScale}
             />
           </div>
         </div>
@@ -1106,6 +1454,43 @@ export default function App() {
           setWatchModalTab('show');
           setWatchQrModalOpen(true);
         }}
+        toy={toy}
+        onOpenToys={() => {
+          setDevicesOpen(false);
+          setToysOpen(true);
+        }}
+        onToyConnectedGoToVideo={handleToyConnectedGoToVideo}
+      />
+
+      <ToyBridgeModal
+        open={toysOpen}
+        onClose={() => setToysOpen(false)}
+        toy={toy}
+        onUpdateToy={setToy}
+        onToyConnectedGoToVideo={handleToyConnectedGoToVideo}
+        toyEnabled={toyEnabled}
+        onToggleToyEnabled={setToyEnabled}
+        toyIntensityScale={toyIntensityScale}
+        onChangeToyIntensity={setToyIntensityScale}
+        toyAutoSyncVideo={toyAutoSyncVideo}
+        onToggleToyAutoSyncVideo={setToyAutoSyncVideo}
+        toySyncAiChats={toySyncAiChats}
+        onToggleToySyncAiChats={setToySyncAiChats}
+        toySyncSolo={toySyncSolo}
+        onToggleToySyncSolo={setToySyncSolo}
+        toyAllowPartnerRemote={toyAllowPartnerRemote}
+        onToggleToyAllowPartnerRemote={setToyAllowPartnerRemote}
+        registeredToys={registeredToys}
+        onlineSyncAvailable={isAccountVerified}
+        onRegisterToy={handleRegisterToy}
+        onUpdateRegisteredToy={handleUpdateRegisteredToy}
+        onDeleteRegisteredToy={handleDeleteRegisteredToy}
+        onTestToyPulse={handleTestToyPulse}
+        onOpenAccount={() => {
+          setToysOpen(false);
+          setAccountModalOpen(true);
+        }}
+        onNavigateMode={(mode) => setActiveMode(mode)}
       />
 
       <QrPairingModal

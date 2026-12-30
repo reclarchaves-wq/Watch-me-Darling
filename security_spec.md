@@ -22,3 +22,16 @@
 10. **Invalid Private Doc ID**: `POST /users/uid123/private/evil_doc_id` -> `PERMISSION_DENIED` (only `contact` allowed).
 11. **Collection Enumeration (`list`)**: `LIST /users` without `where('uid', '==', auth.uid)` -> `PERMISSION_DENIED`.
 12. **PII Leak in Public Profile**: `POST /users/uid123` attempting to attach `email` or `phoneNumber` -> `PERMISSION_DENIED`.
+13. **Cross-User Toy Read/Write**: `GET /users/victim/toys/toy1` as `attacker` -> `PERMISSION_DENIED`.
+14. **Toy Protocol Spoofing / Out-of-Range Intensity**: `POST /users/uid123/toys/toy1` with `protocol: 'hacked'` or `intensityCap: 500` -> `PERMISSION_DENIED`.
+15. **Toy Ghost Field Injection**: `POST /users/uid123/toys/toy1` containing extra key `isAdmin: true` -> `PERMISSION_DENIED`.
+16. **Toy Orphan Creation**: `POST /users/uid123/toys/toy1` when `/users/uid123` does not exist -> `PERMISSION_DENIED`.
+17. **Toy Immutable Field Tampering**: `UPDATE /users/uid123/toys/toy1` changing `id`, `uid`, or `createdAt` -> `PERMISSION_DENIED`.
+
+## 3. Toy Subcollection Invariants (`/users/{userId}/toys/{toyId}`)
+- Owner-only access gated by `isVerifiedUser() && request.auth.uid == userId`.
+- Creation requires parent document `/users/{userId}` to exist (`exists(...)`), preventing orphaned toy registrations.
+- Strict schema validation (`isValidRegisteredToy`) on both `create` and `update`, with verbatim blueprint bounds: `name` 1..48, `brand` 1..40, `protocol` in `['lovespouse', 'lovense', 'wevibe', 'uart-generic', 'generic-ble', 'remote-relay']`, `serviceUuid` <= 64, `characteristicUuid` <= 64, `companionApp` <= 48, `intensityCap` int 1..100, booleans `autoSyncVideo` & `remotePartnerAllowed`, and server timestamps (`request.time`).
+- `allow list` enforces `isOwner(userId) && resource.data.uid == request.auth.uid`.
+- `allow delete` is restricted strictly to `isValidId(userId) && isValidId(toyId) && isOwner(userId)` so owners can unregister toys.
+

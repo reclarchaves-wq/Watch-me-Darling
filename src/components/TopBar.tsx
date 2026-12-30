@@ -1,4 +1,4 @@
-import { User, UserCheck } from 'lucide-react';
+import { User, UserCheck, Vibrate } from 'lucide-react';
 import type { AppMode } from '../types.ts';
 import { DarlingWordmark } from './DarlingWordmark.tsx';
 
@@ -6,10 +6,12 @@ interface TopBarProps {
   activeMode: AppMode;
   onSelectMode: (mode: AppMode) => void;
   onOpenDevices: () => void;
+  onOpenToys: () => void;
   onOpenAccount: () => void;
   accountVerified: boolean;
   accountLabel?: string;
   dualLinkActive: boolean;
+  toyConnected: boolean;
 }
 
 const NAV_ITEMS: { id: AppMode; label: string }[] = [
@@ -24,10 +26,12 @@ export function TopBar({
   activeMode,
   onSelectMode,
   onOpenDevices,
+  onOpenToys,
   onOpenAccount,
   accountVerified,
   accountLabel,
   dualLinkActive,
+  toyConnected,
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#0D0C0F]/90 backdrop-blur-md">
@@ -69,8 +73,22 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: Account status + Primary Pair Devices CTA */}
+        {/* Zone 3: Bluetooth Toys + Account status + Primary Pair Devices CTA */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenToys}
+            aria-label="Connect Bluetooth Toy (LoveSpouse & Generic)"
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              toyConnected
+                ? 'border-[#E85D75]/60 bg-[#E85D75]/15 text-[#F5F2EE] hover:bg-[#E85D75]/25'
+                : 'border-white/10 bg-[#16141A] text-[#F5F2EE] hover:bg-[#231F2B]'
+            }`}
+          >
+            <Vibrate className={`h-3.5 w-3.5 ${toyConnected ? 'text-[#E85D75]' : 'text-[#E8C5A5]'}`} />
+            <span className="hidden sm:inline">{toyConnected ? 'Toy Linked' : 'Toys'}</span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenAccount}

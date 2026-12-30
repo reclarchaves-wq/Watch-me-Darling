@@ -1,6 +1,6 @@
-import { Check, Copy, Lock, QrCode, Radio, RefreshCw, Users } from 'lucide-react';
+import { Bluetooth, Check, Copy, Lock, QrCode, Radio, RefreshCw, Square, Users, Vibrate } from 'lucide-react';
 import { useState } from 'react';
-import type { PartnerMember, PlanTierId, PulsePattern } from '../types.ts';
+import type { PartnerMember, PlanTierId, PulsePattern, ToyConnectionState } from '../types.ts';
 import { getPlatformMeta } from '../utils/platform.ts';
 
 interface ControlModeViewProps {
@@ -17,6 +17,14 @@ interface ControlModeViewProps {
   planId: PlanTierId;
   onOpenMembership: () => void;
   onOpenQr: () => void;
+  toy: ToyConnectionState;
+  toyEnabled: boolean;
+  toyIntensityScale: number;
+  onChangeToyIntensity: (val: number) => void;
+  toyAllowPartnerRemote: boolean;
+  onToggleToyAllowPartnerRemote: (val: boolean) => void;
+  onOpenToys: () => void;
+  onStopToy: () => void;
 }
 
 const PRESET_GESTURES: {
@@ -45,6 +53,14 @@ export function ControlModeView({
   planId,
   onOpenMembership,
   onOpenQr,
+  toy,
+  toyEnabled,
+  toyIntensityScale,
+  onChangeToyIntensity,
+  toyAllowPartnerRemote,
+  onToggleToyAllowPartnerRemote,
+  onOpenToys,
+  onStopToy,
 }: ControlModeViewProps) {
   const [draftRoom, setDraftRoom] = useState(roomId);
   const [draftName, setDraftName] = useState(userName);
@@ -52,7 +68,7 @@ export function ControlModeView({
   const [padCoords, setPadCoords] = useState<{ x: number; y: number } | null>(null);
   const [selectedPattern, setSelectedPattern] = useState<PulsePattern>('wave');
 
-  const isLocked = planId !== 'lifetime';
+  const isLocked = planId !== 'lifetime' && !toy.connected;
   const remotePartners = members.filter((m) => m.id !== selfId);
 
   const handleGenerateRoom = () => {
@@ -231,24 +247,99 @@ export function ControlModeView({
         </div>
       </section>
 
+      {/* Bluetooth Toy Partner Remote Bar */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E85D75]/25 bg-[#16141A] px-4 py-3 text-xs">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Vibrate className={`h-4 w-4 shrink-0 ${toy.connected && toyEnabled && toyAllowPartnerRemote ? 'text-[#E85D75]' : 'text-[#8F8898]'}`} />
+          <div className="min-w-0">
+            <div className="font-semibold text-[#F5F2EE] truncate">
+              {toy.connected ? `${toy.name} · Partner Remote Sync` : 'Bluetooth Toy · Remote Partner Ready'}
+            </div>
+            <div className="text-[11px] text-[#A099A8]">
+              {toy.connected
+                ? toyEnabled && toyAllowPartnerRemote
+                  ? `Live output: ${toy.currentOutput}% · Touchpad & partner pulses drive your toy`
+                  : 'Remote toy control paused'
+                : 'Pair LoveSpouse or any BLE toy to unlock live touchpad & partner remote sync'}
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {toy.connected && (
+            <>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  aria-label="Bluetooth toy intensity in Control Mode"
+                  min={1}
+                  max={100}
+                  value={toyIntensityScale}
+                  onChange={(e) => onChangeToyIntensity(Number(e.target.value))}
+                  className="resona-slider w-20"
+                />
+                <span className="font-mono-tabular text-[11px] text-[#E8C5A5] w-8 text-right">
+                  {toyIntensityScale}%
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onToggleToyAllowPartnerRemote(!toyAllowPartnerRemote)}
+                className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                  toyAllowPartnerRemote
+                    ? 'border-[#E85D75] bg-[#E85D75]/20 text-[#F5F2EE]'
+                    : 'border-white/10 bg-[#0D0C0F] text-[#A099A8]'
+                }`}
+              >
+                {toyAllowPartnerRemote ? 'Remote ON' : 'Remote OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={onStopToy}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-white/15 bg-[#0D0C0F] px-2.5 py-1 text-[11px] text-[#F47286] hover:bg-[#2A1720] cursor-pointer"
+              >
+                <Square className="h-3 w-3 fill-current" /> Stop
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={onOpenToys}
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#E85D75] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#d94d66] cursor-pointer whitespace-nowrap"
+          >
+            <Bluetooth className="h-3.5 w-3.5" />
+            <span>{toy.connected ? 'Manage' : 'Connect Toy'}</span>
+          </button>
+        </div>
+      </section>
+
       {/* Interactive Partner Control Surface */}
       <section className="relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#16141A] p-5">
         {isLocked && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#0D0C0F]/85 backdrop-blur-sm p-6 text-center">
             <Lock className="h-8 w-8 text-[#E8C5A5]" />
             <h2 className="font-display mt-3 text-xl font-medium text-[#F5F2EE]">
-              Unlock Couple Mode · ₱250 Lifetime
+              Unlock Couple Mode · ₱250 Lifetime or Bluetooth Toy
             </h2>
             <p className="mt-1.5 max-w-md text-xs text-[#A099A8] leading-relaxed">
-              Live long-distance partner touchpad control, multi-device pulse sync, and audio-beat streaming unlock permanently with the ₱250 Lifetime Membership.
+              Live long-distance partner touchpad control, multi-device pulse sync, and audio-beat streaming unlock with a paired Bluetooth toy or the ₱250 Lifetime Membership.
             </p>
-            <button
-              type="button"
-              onClick={onOpenMembership}
-              className="mt-4 min-h-[44px] rounded-xl bg-[#E85D75] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#d94d66] cursor-pointer"
-            >
-              Unlock ₱250 Lifetime Pass
-            </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={onOpenToys}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#E85D75] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#d94d66] cursor-pointer"
+              >
+                <Bluetooth className="h-4 w-4" />
+                <span>Connect Bluetooth Toy</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenMembership}
+                className="min-h-[44px] rounded-xl border border-white/15 bg-[#1B1721] px-4 py-2.5 text-xs font-semibold text-[#E8C5A5] hover:bg-[#25202E] cursor-pointer"
+              >
+                Unlock ₱250 Lifetime Pass
+              </button>
+            </div>
           </div>
         )}
 

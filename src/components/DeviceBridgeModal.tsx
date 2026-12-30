@@ -1,4 +1,4 @@
-import { Bluetooth, Headphones, QrCode, RefreshCw, Smartphone, Watch, Waves, X } from 'lucide-react';
+import { Bluetooth, Headphones, QrCode, RefreshCw, Smartphone, Vibrate, Watch, Waves, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   autoSyncS9UltraFallback,
@@ -17,11 +17,19 @@ import {
   scanAndPairSmartwatch,
   selectEarbudOutputPrompt,
 } from '../engines/bluetoothBridge.ts';
+import {
+  connectLoveSpouseByEquipmentCode,
+  isToyWebBluetoothSupported,
+  LOVESPOUSE_EQUIPMENT_CODE_PRESETS,
+  normalizeEquipmentCode,
+  scanAndConnectBluetoothToy,
+} from '../engines/toyBridge.ts';
 import { getPlatformMeta } from '../utils/platform.ts';
 import type {
   AudioOutputOption,
   EarbudDeviceState,
   PlatformType,
+  ToyConnectionState,
   WatchDeviceState,
 } from '../types.ts';
 
@@ -41,6 +49,9 @@ interface DeviceBridgeModalProps {
   onTestDualSync: () => void;
   onOpenQr: () => void;
   onOpenWatchQr: () => void;
+  toy: ToyConnectionState;
+  onOpenToys: () => void;
+  onToyConnectedGoToVideo: (next: ToyConnectionState) => void;
 }
 
 export function DeviceBridgeModal({
@@ -59,8 +70,14 @@ export function DeviceBridgeModal({
   onTestDualSync,
   onOpenQr,
   onOpenWatchQr,
+  toy,
+  onOpenToys,
+  onToyConnectedGoToVideo,
 }: DeviceBridgeModalProps) {
   const [bleStatus, setBleStatus] = useState<string | null>(null);
+  const [toyScanStatus, setToyScanStatus] = useState<string | null>(null);
+  const [scanningToy, setScanningToy] = useState(false);
+  const [equipmentCode, setEquipmentCode] = useState('');
   const [scanning, setScanning] = useState(false);
   const [basicWatchApp, setBasicWatchApp] = useState<string>(BASIC_WATCH_APPS[0]);
   const [systemBtName, setSystemBtName] = useState('S9 Ultra');
@@ -141,6 +158,50 @@ export function DeviceBridgeModal({
       firmwareNote: 'Simulated wrist motor active',
     });
     setBleStatus('Smartwatch disconnected; virtual haptic bridge active.');
+  };
+
+  const handleScanSexToy = async (protocolHint: 'lovespouse' | 'generic-ble', useNameFilters: boolean) => {
+    setToyScanStatus(null);
+    setScanningToy(true);
+    try {
+      const connected = await scanAndConnectBluetoothToy({ protocolHint, useNameFilters });
+      onToyConnectedGoToVideo(connected);
+    } catch (err) {
+      setToyScanStatus(
+        err instanceof Error
+          ? err.message
+          : 'Scan cancelled. Make sure your Bluetooth toy is powered on and nearby.'
+      );
+    } finally {
+      setScanningToy(false);
+    }
+  };
+
+  const handleConnectEquipmentCode = async (e: React.FormEvent, codeOverride?: string) => {
+    e.preventDefault();
+    setToyScanStatus(null);
+    const cleaned = normalizeEquipmentCode(codeOverride ?? equipmentCode);
+    if (cleaned.length < 3) {
+      setToyScanStatus('Enter your Love Spouse equipment code number (e.g. 7711 or 9857).');
+      return;
+    }
+    setEquipmentCode(cleaned);
+    setScanningToy(true);
+    try {
+      const { state } = await connectLoveSpouseByEquipmentCode({
+        equipmentCode: cleaned,
+        attemptBle: true,
+      });
+      onToyConnectedGoToVideo(state);
+    } catch (err) {
+      setToyScanStatus(
+        err instanceof Error
+          ? err.message
+          : 'Could not connect with that equipment code.'
+      );
+    } finally {
+      setScanningToy(false);
+    }
   };
 
   return (
@@ -424,6 +485,122 @@ export function DeviceBridgeModal({
               </button>
             </div>
           </div>
+        </div>
+
+        {/* Free Bluetooth Sex Toy Quick Scan Card */}
+        <div className="mt-4 rounded-2xl border border-[#E85D75]/35 bg-[#1B141B] p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E85D75]/15">
+                <Vibrate className="h-5 w-5 text-[#E85D75]" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-[#F5F2EE]">
+                  3. Sex Toy · Bluetooth Scan (LoveSpouse &amp; Generic)
+                </h3>
+                <p className="text-[11px] text-[#E8C5A5]">
+                  Free for all users · Syncs with Video Player, AI Chats, Solo &amp; Partner Control
+                </p>
+              </div>
+            </div>
+            {toy.connected && (
+              <span className="text-[11px] font-medium text-[#E8C5A5]">
+                Active: {toy.name}
+              </span>
+            )}
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              disabled={scanningToy || !isToyWebBluetoothSupported()}
+              onClick={() => void handleScanSexToy('generic-ble', false)}
+              className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#E85D75] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d94d66] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              <Bluetooth className="h-4 w-4" />
+              <span>{scanningToy ? 'Scanning Sex Toy...' : 'Scan Sex Toy (BLE) & Open Video'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={scanningToy || !isToyWebBluetoothSupported()}
+              onClick={() => void handleScanSexToy('lovespouse', true)}
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#E8C5A5]/40 bg-[#0D0C0F] px-3.5 py-2 text-xs font-semibold text-[#F5F2EE] hover:bg-[#241E2B] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              <Vibrate className="h-4 w-4 text-[#E85D75]" />
+              <span>Scan LoveSpouse</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenToys();
+              }}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#0D0C0F] px-3.5 py-2 text-xs font-medium text-[#D3CDD9] hover:text-[#F5F2EE] cursor-pointer whitespace-nowrap"
+            >
+              Online Registry / Relay
+            </button>
+          </div>
+
+          {/* Love Spouse Equipment Code Number Pairing */}
+          <form
+            onSubmit={(e) => void handleConnectEquipmentCode(e)}
+            className="mt-3 rounded-xl border border-white/[0.08] bg-[#0D0C0F] p-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="device-bridge-ls-code"
+                className="text-[11px] font-medium text-[#E8C5A5]"
+              >
+                Love Spouse Equipment Code Number (Box / Manual)
+              </label>
+              <div className="flex items-center gap-1.5">
+                {LOVESPOUSE_EQUIPMENT_CODE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.code}
+                    type="button"
+                    onClick={() => {
+                      setEquipmentCode(preset.code);
+                      setToyScanStatus(null);
+                    }}
+                    className="rounded-md border border-white/10 bg-[#16141A] px-2 py-0.5 font-mono-tabular text-[10px] text-[#D3CDD9] hover:border-[#E85D75]/60 hover:text-[#F5F2EE] cursor-pointer"
+                  >
+                    #{preset.code}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="mt-2 flex gap-2">
+              <input
+                id="device-bridge-ls-code"
+                type="text"
+                inputMode="text"
+                maxLength={24}
+                value={equipmentCode}
+                onChange={(e) => setEquipmentCode(normalizeEquipmentCode(e.target.value))}
+                placeholder="Enter code (e.g. 7711, 9857)"
+                className="font-mono-tabular h-10 min-w-0 flex-1 rounded-xl border border-white/10 bg-[#16141A] px-3 text-xs uppercase text-[#F5F2EE] placeholder:normal-case placeholder:text-[#6E6778] focus:border-[#E85D75] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={scanningToy}
+                className="min-h-[40px] shrink-0 rounded-xl border border-[#E8C5A5]/45 bg-[#E8C5A5]/15 px-3.5 py-2 text-xs font-semibold text-[#F5F2EE] hover:bg-[#E8C5A5]/25 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                {scanningToy ? 'Binding...' : 'Connect Code'}
+              </button>
+            </div>
+            <p className="mt-1.5 text-[10px] text-[#8F8898]">
+              Works with or without Web Bluetooth: tries BLE handshake first, then binds via code relay free for all users.
+            </p>
+          </form>
+
+          {!isToyWebBluetoothSupported() && (
+            <p className="mt-2 text-[11px] text-[#E8C5A5]">
+              Direct BLE scanning requires Chrome or Edge on Android / PC. Enter your Love Spouse equipment code above or tap &ldquo;Online Registry / Relay&rdquo; to connect free.
+            </p>
+          )}
+          {toyScanStatus && (
+            <p className="mt-2 text-[11px] text-[#F47286]">{toyScanStatus}</p>
+          )}
         </div>
 
         {/* Platform Companion Summary */}

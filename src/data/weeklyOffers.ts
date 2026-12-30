@@ -65,9 +65,9 @@ const WEEKLY_THEMES: Array<{
   },
   {
     title: 'Midnight Velvet Curtain',
-    hook: 'A fresh 20-second teasing video drop waiting for your weekly quota.',
+    hook: 'A fresh 20-second teasing video theme ready in the free Video Player.',
     teasePrompt: 'Slow parted velvet drapes revealing warm rose-amber shimmer',
-    bonusPerk: '20s weekly quota refreshes every Monday',
+    bonusPerk: 'Free in Video Player for all users',
     recommendedAddOn: 'video-pack',
   },
   {
@@ -161,7 +161,7 @@ export const WEEKLY_OFFERS: WeeklyOffer[] = Array.from({ length: 52 }, (_, idx) 
       : `Week ${week} Drop: Turn your flirtatious chat lines into custom visual artwork for ₱150 lifetime.`,
     teasePrompt: `${title} in warm rose-amber lighting with deep sub-bass haptic pacing`,
     bonusPerk: isVideoWeek
-      ? '20s/week for 52 weeks included (₱350/yr)'
+      ? 'Free in Video Player for all users'
       : 'Unlimited chat-referenced visuals (₱150)',
     recommendedAddOn: isVideoWeek ? 'video-pack' : 'image-pack',
   };

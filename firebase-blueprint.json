@@ -86,6 +86,102 @@
         }
       },
       "required": ["uid", "email", "phoneNumber", "verifiedMethod", "updatedAt"]
+    },
+    "RegisteredToy": {
+      "title": "RegisteredToy",
+      "description": "Online registered Bluetooth or remote-controlled adult toy profile (LoveSpouse, Lovense, We-Vibe, generic Android-app toys) owned by a verified 18+ user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID of the registered toy."
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the verified owner."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Custom or Bluetooth-advertised name of the toy."
+        },
+        "brand": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Manufacturer or ecosystem family (e.g., LoveSpouse, Lovense, Generic BLE)."
+        },
+        "protocol": {
+          "type": "string",
+          "enum": ["lovespouse", "lovense", "wevibe", "uart-generic", "generic-ble", "remote-relay"],
+          "description": "Native BLE or remote relay control protocol."
+        },
+        "serviceUuid": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Discovered BLE GATT service UUID (empty string if relay/preset)."
+        },
+        "characteristicUuid": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Discovered writable BLE GATT characteristic UUID (empty string if relay/preset)."
+        },
+        "companionApp": {
+          "type": "string",
+          "maxLength": 48,
+          "description": "Original Android/iOS companion app replaced natively (e.g., Love Spouse App)."
+        },
+        "equipmentCode": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9\\-]*$",
+          "description": "Optional Love Spouse equipment or manual binding code number (e.g., 7711, 9857)."
+        },
+        "intensityCap": {
+          "type": "integer",
+          "description": "Maximum allowed vibration intensity percentage (1 to 100)."
+        },
+        "autoSyncVideo": {
+          "type": "boolean",
+          "description": "Whether toy vibration automatically syncs to video player audio."
+        },
+        "remotePartnerAllowed": {
+          "type": "boolean",
+          "description": "Whether paired Couple Mode partners can trigger pulses on this toy."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when toy was registered online."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when toy settings were last updated."
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "name",
+        "brand",
+        "protocol",
+        "serviceUuid",
+        "characteristicUuid",
+        "companionApp",
+        "intensityCap",
+        "autoSyncVideo",
+        "remotePartnerAllowed",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -96,6 +192,10 @@
     "/users/{userId}/private/{docId}": {
       "schema": { "$ref": "#/entities/UserPrivateContact" },
       "description": "Owner-only PII subcollection (contact document) isolated from top-level user profiles."
+    },
+    "/users/{userId}/toys/{toyId}": {
+      "schema": { "$ref": "#/entities/RegisteredToy" },
+      "description": "Owner-only online registry of Bluetooth and remote-controlled toys synced across sessions."
     }
   }
 }

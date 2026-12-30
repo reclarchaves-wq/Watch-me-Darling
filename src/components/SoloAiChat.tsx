@@ -16,6 +16,11 @@ interface SoloAiChatProps {
   onActivatePlan: (planId: PlanTierId) => Promise<void>;
   onActivateAddOn: (addOnId: AddOnId) => Promise<void>;
   onOpenMembership: () => void;
+  toyConnected?: boolean;
+  toyName?: string;
+  toyEnabled?: boolean;
+  toySyncAiChats?: boolean;
+  onOpenToys?: () => void;
 }
 
 const FREE_MESSAGE_LIMIT = 10;
@@ -33,7 +38,13 @@ export function SoloAiChat({
   onActivatePlan,
   onActivateAddOn,
   onOpenMembership,
+  toyConnected = false,
+  toyName = 'Bluetooth Toy',
+  toyEnabled = true,
+  toySyncAiChats = true,
+  onOpenToys,
 }: SoloAiChatProps) {
+  const toyChatActive = toyConnected && toyEnabled && toySyncAiChats;
   const sessionKeyRef = useRef<string>(generateClientId('solo'));
 
   const [messages, setMessages] = useState<AiChatMessage[]>([
@@ -278,7 +289,20 @@ export function SoloAiChat({
             06. Solo AI Intimate Chat
           </h3>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {onOpenToys && (
+            <button
+              type="button"
+              onClick={onOpenToys}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                toyChatActive
+                  ? 'border-[#E85D75]/55 bg-[#E85D75]/15 text-[#F5F2EE]'
+                  : 'border-white/10 bg-[#0D0C0F] text-[#A099A8] hover:text-[#F5F2EE]'
+              }`}
+            >
+              <span>{toyChatActive ? `Toy: ${toyName}` : 'Link Toy'}</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={generatingImg}
@@ -380,7 +404,10 @@ export function SoloAiChat({
                 >
                   <span className="flex items-center gap-1.5">
                     <Waves className="h-3.5 w-3.5 text-[#E85D75]" />
-                    <span>Feel &ldquo;{msg.suggestedPulse.label}&rdquo; on Watch</span>
+                    <span>
+                      Feel &ldquo;{msg.suggestedPulse.label}&rdquo;
+                      {toyChatActive ? ' on Watch & Toy' : ' on Watch'}
+                    </span>
                   </span>
                   <span className="font-mono-tabular text-[#E8C5A5]">
                     {msg.suggestedPulse.baseHz} Hz · {msg.suggestedPulse.intensity}%
@@ -415,7 +442,7 @@ export function SoloAiChat({
             </button>
           </div>
 
-          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col justify-between rounded-2xl border border-[#E85D75]/60 bg-[#0D0C0F] p-4">
               <div>
                 <div className="flex items-center justify-between">
@@ -425,7 +452,7 @@ export function SoloAiChat({
                   </span>
                 </div>
                 <p className="mt-1 text-[11px] text-[#8F8898]">
-                  Unlocks unlimited Solo Mode, Couple Mode &amp; device Video Mode forever.
+                  Unlocks unlimited Solo Mode, Couple Mode &amp; AI Chat forever. Video Player is free for all users.
                 </p>
               </div>
               <button
@@ -461,32 +488,6 @@ export function SoloAiChat({
                   : activatingKey === 'image-pack'
                   ? 'Activating...'
                   : 'Add Imagery · ₱150'}
-              </button>
-            </div>
-
-            <div className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0D0C0F] p-4">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#F5F2EE]">Add-On 2 · Tease Video</span>
-                  <span className="font-mono-tabular text-sm font-semibold text-[#E8C5A5]">
-                    ₱350/yr
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-[#8F8898]">
-                  20s/week of teasing AI video synced to your watch for 1 year.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={activatingKey !== null || session.addOnVideoUnlocked}
-                onClick={() => void handleQuickAddOn('video-pack')}
-                className="mt-3 min-h-[40px] w-full rounded-xl bg-[#25212C] px-3 py-2 text-xs font-semibold text-[#F5F2EE] hover:bg-[#322C3B] disabled:opacity-60 cursor-pointer"
-              >
-                {session.addOnVideoUnlocked
-                  ? 'Add-On 2 Active'
-                  : activatingKey === 'video-pack'
-                  ? 'Activating...'
-                  : 'Add Video Pack · ₱350/yr'}
               </button>
             </div>
           </div>
