@@ -1,5 +1,6 @@
 import type {
   RegisteredToyRecord,
+  ToyCommandFormat,
   ToyConnectionState,
   ToyLinkTransport,
   ToyProtocol,
@@ -16,6 +17,7 @@ interface BleCharacteristicLike {
   };
   readValue(): Promise<DataView>;
   writeValueWithoutResponse(value: BufferSource): Promise<void>;
+  writeValueWithResponse?(value: BufferSource): Promise<void>;
   writeValue?(value: BufferSource): Promise<void>;
 }
 
@@ -57,6 +59,51 @@ interface NavigatorWithBluetooth extends Navigator {
     }): Promise<BleDeviceLike>;
     getDevices?: () => Promise<BleDeviceLike[]>;
   };
+}
+
+interface AndroidDarlingBleBridge {
+  supportsBleAdvertise?: () => boolean;
+  broadcastLoveSpouse?: (speedLevel: number, channel: number) => boolean;
+  broadcastRawManufacturer?: (companyId: number, hexPayload: string) => boolean;
+  stopBleAdvertise?: () => void;
+}
+
+function getNativeAndroidBleBridge(): AndroidDarlingBleBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { AndroidDarlingBridge?: AndroidDarlingBleBridge })
+    .AndroidDarlingBridge;
+  return bridge && typeof bridge === 'object' ? bridge : null;
+}
+
+export function hasNativeAndroidBleAdvertiser(): boolean {
+  const bridge = getNativeAndroidBleBridge();
+  if (!bridge || typeof bridge.supportsBleAdvertise !== 'function' || typeof bridge.broadcastLoveSpouse !== 'function') {
+    return false;
+  }
+  try {
+    return Boolean(bridge.supportsBleAdvertise());
+  } catch {
+    return false;
+  }
+}
+
+export function intensityToLoveSpouseSpeed(intensity0to100: number): 0 | 1 | 2 | 3 {
+  const clamped = Math.max(0, Math.min(100, Math.round(intensity0to100)));
+  if (clamped === 0) return 0;
+  if (clamped < 34) return 1;
+  if (clamped < 67) return 2;
+  return 3;
+}
+
+let broadcasterWs: WebSocket | null = null;
+let broadcasterWsUrl = '';
+
+export function hasActiveBroadcasterWs(): boolean {
+  return Boolean(broadcasterWs && broadcasterWs.readyState === WebSocket.OPEN);
+}
+
+export function getBroadcasterWsUrl(): string {
+  return broadcasterWsUrl;
 }
 
 export interface ToyProtocolPreset {
@@ -198,37 +245,59 @@ export interface ToyTelemetrySnapshot {
   linkTransport: ToyLinkTransport;
   telemetryUpdatedAt: number;
   gattConnected: boolean;
+  gattReady: boolean;
+  lastCommandAt: number | null;
+  lastCommandBytesHex: string | null;
+  lastWriteError: string | null;
+  commandFormat: ToyCommandFormat;
+  characteristicUuid: string;
+  availableCharUuids: string[];
+}
+
+interface DiscoveredWritableChar {
+  serviceUuid: string;
+  char: BleCharacteristicLike;
 }
 
 interface ToyBleSession {
   device: BleDeviceLike | null;
   writableChar: BleCharacteristicLike | null;
+  allWritableChars: DiscoveredWritableChar[];
   batteryChar: BleCharacteristicLike | null;
   serviceUuid: string;
   characteristicUuid: string;
   protocol: ToyProtocol;
+  commandFormat: ToyCommandFormat;
   lastWriteMs: number;
   lastSentLevel: number;
   isWriting: boolean;
   lastBatteryLevel: number | null;
   lastRssiDbm: number | null;
   lastLatencyMs: number | null;
+  lastCommandAt: number | null;
+  lastCommandBytesHex: string | null;
+  lastWriteError: string | null;
   linkTransport: ToyLinkTransport;
 }
 
 const toyBleSession: ToyBleSession = {
   device: null,
   writableChar: null,
+  allWritableChars: [],
   batteryChar: null,
   serviceUuid: '',
   characteristicUuid: '',
   protocol: 'generic-ble',
+  commandFormat: 'auto',
   lastWriteMs: 0,
   lastSentLevel: -1,
   isWriting: false,
   lastBatteryLevel: null,
   lastRssiDbm: null,
   lastLatencyMs: null,
+  lastCommandAt: null,
+  lastCommandBytesHex: null,
+  lastWriteError: null,
   linkTransport: 'offline',
 };
 
@@ -242,6 +311,9 @@ export function computeToySignalQuality(options: {
 }): ToySignalQuality {
   if (!options.connected || options.linkTransport === 'offline') {
     return 'offline';
+  }
+  if (options.linkTransport === 'ble-advertise' || options.linkTransport === 'ws-bridge') {
+    return 'excellent';
   }
   if (options.linkTransport === 'equipment-relay' || options.linkTransport === 'remote-relay') {
     return 'relay';
@@ -261,12 +333,34 @@ export function computeToySignalQuality(options: {
   return 'good';
 }
 
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
+    .join(' ');
+}
+
 function emitTelemetrySnapshot(): void {
   const gattConnected = Boolean(toyBleSession.device?.gatt?.connected);
+  const nativeAdvReady =
+    toyBleSession.linkTransport === 'ble-advertise' && hasNativeAndroidBleAdvertiser();
+  const wsBridgeReady =
+    toyBleSession.linkTransport === 'ws-bridge' && hasActiveBroadcasterWs();
+  const gattReady = (gattConnected && Boolean(toyBleSession.writableChar)) || nativeAdvReady || wsBridgeReady;
   const transport: ToyLinkTransport = gattConnected
     ? 'ble-gatt'
+    : nativeAdvReady
+    ? 'ble-advertise'
+    : wsBridgeReady
+    ? 'ws-bridge'
+    : toyBleSession.linkTransport === 'ble-advertise' || toyBleSession.linkTransport === 'ws-bridge'
+    ? 'offline'
     : toyBleSession.linkTransport;
-  const connected = gattConnected || transport === 'equipment-relay' || transport === 'remote-relay';
+  const connected =
+    gattConnected ||
+    nativeAdvReady ||
+    wsBridgeReady ||
+    transport === 'equipment-relay' ||
+    transport === 'remote-relay';
   const snapshot: ToyTelemetrySnapshot = {
     batteryLevel: toyBleSession.lastBatteryLevel,
     signalRssiDbm: gattConnected ? toyBleSession.lastRssiDbm : null,
@@ -280,6 +374,13 @@ function emitTelemetrySnapshot(): void {
     linkTransport: transport,
     telemetryUpdatedAt: Date.now(),
     gattConnected,
+    gattReady,
+    lastCommandAt: toyBleSession.lastCommandAt,
+    lastCommandBytesHex: toyBleSession.lastCommandBytesHex,
+    lastWriteError: toyBleSession.lastWriteError,
+    commandFormat: toyBleSession.commandFormat,
+    characteristicUuid: toyBleSession.characteristicUuid,
+    availableCharUuids: toyBleSession.allWritableChars.map((c) => c.char.uuid),
   };
   telemetryListeners.forEach((cb) => {
     try {
@@ -297,6 +398,27 @@ export function subscribeToyTelemetry(
   return () => {
     telemetryListeners.delete(listener);
   };
+}
+
+export function setToyCommandFormat(format: ToyCommandFormat): void {
+  toyBleSession.commandFormat = format;
+  toyBleSession.lastSentLevel = -1;
+  toyBleSession.lastWriteError = null;
+  emitTelemetrySnapshot();
+}
+
+export function selectToyWritableCharacteristic(charUuid: string): boolean {
+  const match = toyBleSession.allWritableChars.find(
+    (entry) => entry.char.uuid.toLowerCase() === charUuid.toLowerCase()
+  );
+  if (!match) return false;
+  toyBleSession.writableChar = match.char;
+  toyBleSession.serviceUuid = match.serviceUuid;
+  toyBleSession.characteristicUuid = match.char.uuid;
+  toyBleSession.lastSentLevel = -1;
+  toyBleSession.lastWriteError = null;
+  emitTelemetrySnapshot();
+  return true;
 }
 
 function attachAdvertisementWatcher(device: BleDeviceLike): void {
@@ -371,6 +493,55 @@ export async function pollToyTelemetry(
       linkTransport: 'ble-gatt',
       telemetryUpdatedAt: Date.now(),
       gattConnected: true,
+      gattReady: Boolean(toyBleSession.writableChar),
+      lastCommandAt: toyBleSession.lastCommandAt,
+      lastCommandBytesHex: toyBleSession.lastCommandBytesHex,
+      lastWriteError: toyBleSession.lastWriteError,
+      commandFormat: toyBleSession.commandFormat,
+      characteristicUuid: toyBleSession.characteristicUuid,
+      availableCharUuids: toyBleSession.allWritableChars.map((c) => c.char.uuid),
+    };
+  }
+
+  const nativeAdvReady =
+    toyBleSession.linkTransport === 'ble-advertise' && hasNativeAndroidBleAdvertiser();
+  if (nativeAdvReady) {
+    return {
+      batteryLevel: null,
+      signalRssiDbm: null,
+      linkLatencyMs: null,
+      signalQuality: 'excellent',
+      linkTransport: 'ble-advertise',
+      telemetryUpdatedAt: Date.now(),
+      gattConnected: false,
+      gattReady: true,
+      lastCommandAt: toyBleSession.lastCommandAt,
+      lastCommandBytesHex: toyBleSession.lastCommandBytesHex,
+      lastWriteError: toyBleSession.lastWriteError,
+      commandFormat: toyBleSession.commandFormat,
+      characteristicUuid: toyBleSession.characteristicUuid,
+      availableCharUuids: [],
+    };
+  }
+
+  const wsBridgeReady =
+    toyBleSession.linkTransport === 'ws-bridge' && hasActiveBroadcasterWs();
+  if (wsBridgeReady) {
+    return {
+      batteryLevel: null,
+      signalRssiDbm: null,
+      linkLatencyMs: null,
+      signalQuality: 'excellent',
+      linkTransport: 'ws-bridge',
+      telemetryUpdatedAt: Date.now(),
+      gattConnected: false,
+      gattReady: true,
+      lastCommandAt: toyBleSession.lastCommandAt,
+      lastCommandBytesHex: toyBleSession.lastCommandBytesHex,
+      lastWriteError: toyBleSession.lastWriteError,
+      commandFormat: toyBleSession.commandFormat,
+      characteristicUuid: toyBleSession.characteristicUuid,
+      availableCharUuids: [],
     };
   }
 
@@ -395,6 +566,13 @@ export async function pollToyTelemetry(
     linkTransport: fallbackTransport,
     telemetryUpdatedAt: Date.now(),
     gattConnected: false,
+    gattReady: false,
+    lastCommandAt: toyBleSession.lastCommandAt,
+    lastCommandBytesHex: toyBleSession.lastCommandBytesHex,
+    lastWriteError: toyBleSession.lastWriteError,
+    commandFormat: toyBleSession.commandFormat,
+    characteristicUuid: toyBleSession.characteristicUuid,
+    availableCharUuids: toyBleSession.allWritableChars.map((c) => c.char.uuid),
   };
 }
 
@@ -526,12 +704,15 @@ export function loadActiveToyState(): ToyConnectionState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<ToyConnectionState>;
     if (!parsed || typeof parsed.name !== 'string') return null;
+    // Never falsely report a live BLE connection after a page reload before GATT reconnects.
     return {
-      connected: true,
+      connected: false,
+      gattReady: false,
       activeToyId: parsed.activeToyId || null,
       name: parsed.name,
       brand: parsed.brand || 'Generic App Toy',
       protocol: parsed.protocol || 'lovespouse',
+      commandFormat: parsed.commandFormat || 'auto',
       serviceUuid: parsed.serviceUuid || '',
       characteristicUuid: parsed.characteristicUuid || '',
       companionApp: parsed.companionApp || 'Generic Android App',
@@ -539,13 +720,14 @@ export function loadActiveToyState(): ToyConnectionState | null {
         typeof parsed.equipmentCode === 'string' && parsed.equipmentCode
           ? normalizeEquipmentCode(parsed.equipmentCode)
           : undefined,
-      batteryLevel: typeof parsed.batteryLevel === 'number' ? parsed.batteryLevel : null,
+      batteryLevel: null,
       signalRssiDbm: null,
       linkLatencyMs: null,
-      signalQuality: parsed.equipmentCode ? 'relay' : 'offline',
-      linkTransport: parsed.equipmentCode ? 'equipment-relay' : 'remote-relay',
+      signalQuality: 'offline',
+      linkTransport: 'offline',
       telemetryUpdatedAt: null,
-      statusNote: parsed.statusNote || 'Saved toy ready (reconnect BLE if powered off)',
+      lastWriteError: 'Saved toy is offline — reconnect Bluetooth to send live commands.',
+      statusNote: 'Saved toy (offline — tap Scan BLE to reconnect)',
       onlineRegistered: Boolean(parsed.onlineRegistered),
       currentOutput: 0,
     };
@@ -559,57 +741,51 @@ async function discoverWritableToyChar(
   preferredProtocol: ToyProtocol
 ): Promise<{
   char: BleCharacteristicLike | null;
+  allWritableChars: DiscoveredWritableChar[];
   serviceUuid: string;
   characteristicUuid: string;
   detectedProtocol: ToyProtocol;
 }> {
   const preset = getToyPresetById(preferredProtocol);
+  const found: DiscoveredWritableChar[] = [];
+  const seen = new Set<string>();
 
-  // 1. Try known service + characteristic pairs from selected protocol first
+  const recordChar = (svcUuid: string, ch: BleCharacteristicLike) => {
+    const key = `${svcUuid.toLowerCase()}::${ch.uuid.toLowerCase()}`;
+    if (seen.has(key)) return;
+    if (ch.properties?.writeWithoutResponse || ch.properties?.write || !ch.properties) {
+      seen.add(key);
+      found.push({ serviceUuid: svcUuid, char: ch });
+    }
+  };
+
+  // 1. Probe known service + characteristic pairs from selected protocol first
   for (const svcUuid of preset.serviceUuids) {
     try {
       const svc = await server.getPrimaryService(svcUuid);
       for (const charUuid of preset.characteristicUuids) {
         try {
           const ch = await svc.getCharacteristic(charUuid);
-          if (ch.properties?.writeWithoutResponse || ch.properties?.write || !ch.properties) {
-            return {
-              char: ch,
-              serviceUuid: svcUuid,
-              characteristicUuid: charUuid,
-              detectedProtocol: preferredProtocol,
-            };
-          }
+          recordChar(svcUuid, ch);
         } catch {
           // Try next characteristic
         }
       }
       if (typeof svc.getCharacteristics === 'function') {
         const allChars = await svc.getCharacteristics();
-        const writable = allChars.find(
-          (c) => c.properties?.writeWithoutResponse || c.properties?.write
-        );
-        if (writable) {
-          return {
-            char: writable,
-            serviceUuid: svcUuid,
-            characteristicUuid: writable.uuid,
-            detectedProtocol: preferredProtocol,
-          };
-        }
+        allChars.forEach((c) => recordChar(svcUuid, c));
       }
     } catch {
       // Service not present on this device
     }
   }
 
-  // 2. Fallback: enumerate all primary services to support unknown generic Android-app toys
+  // 2. Also enumerate all primary services to support unknown generic Android-app toys
   if (typeof server.getPrimaryServices === 'function') {
     try {
       const services = await server.getPrimaryServices();
       for (const svc of services) {
         const lowerSvc = (svc.uuid || '').toLowerCase();
-        // Skip standard read-only services
         if (
           lowerSvc.includes('1800') ||
           lowerSvc.includes('1801') ||
@@ -620,17 +796,7 @@ async function discoverWritableToyChar(
         }
         try {
           const chars = await svc.getCharacteristics();
-          const writable = chars.find(
-            (c) => c.properties?.writeWithoutResponse || c.properties?.write
-          );
-          if (writable) {
-            return {
-              char: writable,
-              serviceUuid: svc.uuid,
-              characteristicUuid: writable.uuid,
-              detectedProtocol: detectProtocolFromDevice('', svc.uuid),
-            };
-          }
+          chars.forEach((c) => recordChar(svc.uuid, c));
         } catch {
           // Skip restricted service
         }
@@ -640,48 +806,85 @@ async function discoverWritableToyChar(
     }
   }
 
+  const primary = found[0] || null;
   return {
-    char: null,
-    serviceUuid: '',
-    characteristicUuid: '',
-    detectedProtocol: preferredProtocol,
+    char: primary?.char || null,
+    allWritableChars: found,
+    serviceUuid: primary?.serviceUuid || '',
+    characteristicUuid: primary?.char.uuid || '',
+    detectedProtocol: primary
+      ? detectProtocolFromDevice('', primary.serviceUuid)
+      : preferredProtocol,
   };
 }
 
-function buildCommandBytes(intensity0to100: number, protocol: ToyProtocol): Uint8Array {
+// Real reverse-engineered LoveSpouse / MuSe 11-byte BLE Manufacturer Advertisement payload:
+// Static prefix: 6D B6 43 CE 97 FE 42 7C + 3-byte command (Stop / Speed 1..3)
+const LOVESPOUSE_ADV_PREFIX = [0x6d, 0xb6, 0x43, 0xce, 0x97, 0xfe, 0x42, 0x7c];
+
+export function buildLoveSpouseManufacturerFrame(intensity0to100: number): Uint8Array {
   const clamped = Math.max(0, Math.min(100, Math.round(intensity0to100)));
+  const cmd =
+    clamped === 0
+      ? [0xe5, 0x15, 0x7d] // Stop all channels
+      : clamped < 34
+      ? [0xe4, 0x9c, 0x6c] // Speed 1 (Low)
+      : clamped < 67
+      ? [0xe7, 0x07, 0x5e] // Speed 2 (Medium)
+      : [0xe6, 0x8e, 0x4f]; // Speed 3 (High)
+  return new Uint8Array([...LOVESPOUSE_ADV_PREFIX, ...cmd]);
+}
 
-  switch (protocol) {
-    case 'lovense': {
-      // Lovense ASCII GATT command: Vibrate:0..20;
-      const lvl20 = clamped === 0 ? 0 : Math.max(1, Math.round((clamped / 100) * 20));
-      return new TextEncoder().encode(`Vibrate:${lvl20};`);
-    }
+function buildCommandBytes(
+  intensity0to100: number,
+  protocol: ToyProtocol,
+  formatOverride: ToyCommandFormat = 'auto'
+): Uint8Array {
+  const clamped = Math.max(0, Math.min(100, Math.round(intensity0to100)));
+  const effectiveFormat: Exclude<ToyCommandFormat, 'auto'> =
+    formatOverride !== 'auto'
+      ? formatOverride
+      : protocol === 'lovense'
+      ? 'lovense'
+      : protocol === 'wevibe'
+      ? 'wevibe'
+      : protocol === 'uart-generic'
+      ? 'uart'
+      : protocol === 'lovespouse'
+      ? 'lovespouse-adv'
+      : 'pwm-2byte';
 
-    case 'wevibe': {
-      // We-Vibe / Satisfyer 8-byte motor frame (0..15)
-      const lvl15 = clamped === 0 ? 0 : Math.max(1, Math.round((clamped / 100) * 15));
-      return new Uint8Array([0x0f, 0x03, 0x00, lvl15, 0x00, 0x03, 0x00, 0x00]);
-    }
+  switch (effectiveFormat) {
+    case 'lovespouse-adv':
+      return buildLoveSpouseManufacturerFrame(clamped);
 
-    case 'lovespouse': {
-      // LoveSpouse & generic 0xFFF0 / 0xFFE0 OEM toy packet:
-      // Maps 0 -> stop (0x00), 1..33 -> speed 1, 34..66 -> speed 2, 67..100 -> speed 3,
-      // while including proportional byte (0..255) for PWM-capable clones.
+    case 'lovespouse-gatt': {
       const pwm = Math.round((clamped / 100) * 255);
       const speedStep = clamped === 0 ? 0 : clamped < 34 ? 1 : clamped < 67 ? 2 : 3;
       const checksum = (0x55 + 0x03 + 0x03 + speedStep + pwm) & 0xff;
       return new Uint8Array([0x55, 0x03, 0x03, speedStep, pwm, checksum]);
     }
 
-    case 'uart-generic': {
-      return new TextEncoder().encode(`V:${clamped};`);
+    case 'lovense': {
+      const lvl20 = clamped === 0 ? 0 : Math.max(1, Math.round((clamped / 100) * 20));
+      return new TextEncoder().encode(`Vibrate:${lvl20};`);
     }
 
-    case 'generic-ble':
-    case 'remote-relay':
+    case 'wevibe': {
+      const lvl15 = clamped === 0 ? 0 : Math.max(1, Math.round((clamped / 100) * 15));
+      return new Uint8Array([0x0f, 0x03, 0x00, lvl15, 0x00, 0x03, 0x00, 0x00]);
+    }
+
+    case 'uart':
+      return new TextEncoder().encode(`V:${clamped};`);
+
+    case 'raw-1byte': {
+      const byteVal = Math.round((clamped / 100) * 255);
+      return new Uint8Array([byteVal]);
+    }
+
+    case 'pwm-2byte':
     default: {
-      // Clean universal single-byte PWM level (0..255) accepted by generic BLE motors
       const byteVal = Math.round((clamped / 100) * 255);
       return new Uint8Array([0x01, byteVal]);
     }
@@ -693,16 +896,37 @@ async function writeBytesToToyChar(
   bytes: Uint8Array
 ): Promise<void> {
   const payload = bytes.slice().buffer as ArrayBuffer;
-  if (ch.properties?.writeWithoutResponse !== false) {
-    try {
-      await ch.writeValueWithoutResponse(payload);
+  const supportsNoResp = ch.properties?.writeWithoutResponse === true;
+  const supportsResp = ch.properties?.write === true;
+
+  if (supportsNoResp && !supportsResp) {
+    await ch.writeValueWithoutResponse(payload);
+    return;
+  }
+  if (supportsResp && !supportsNoResp) {
+    if (typeof ch.writeValueWithResponse === 'function') {
+      await ch.writeValueWithResponse(payload);
       return;
-    } catch {
-      // Fallback to writeValue if device rejects writeWithoutResponse
+    }
+    if (typeof ch.writeValue === 'function') {
+      await ch.writeValue(payload);
+      return;
     }
   }
-  if (typeof ch.writeValue === 'function') {
-    await ch.writeValue(payload);
+  // Both or unknown properties: try withoutResponse first, then withResponse, then legacy writeValue
+  try {
+    await ch.writeValueWithoutResponse(payload);
+    return;
+  } catch {
+    if (typeof ch.writeValueWithResponse === 'function') {
+      await ch.writeValueWithResponse(payload);
+      return;
+    }
+    if (typeof ch.writeValue === 'function') {
+      await ch.writeValue(payload);
+      return;
+    }
+    throw new Error('Characteristic rejected both writeWithoutResponse and writeWithResponse.');
   }
 }
 
@@ -744,6 +968,7 @@ export async function scanAndConnectBluetoothToy(options?: {
       ? detectProtocolFromDevice(device.name || '', '')
       : protocolHint;
   let writableChar: BleCharacteristicLike | null = null;
+  let allWritableChars: DiscoveredWritableChar[] = [];
 
   if (device.gatt) {
     const connectStart = performance.now();
@@ -764,6 +989,7 @@ export async function scanAndConnectBluetoothToy(options?: {
 
     const discovered = await discoverWritableToyChar(server, resolvedProtocol);
     writableChar = discovered.char;
+    allWritableChars = discovered.allWritableChars;
     serviceUuid = discovered.serviceUuid;
     characteristicUuid = discovered.characteristicUuid;
     resolvedProtocol =
@@ -774,24 +1000,33 @@ export async function scanAndConnectBluetoothToy(options?: {
 
   toyBleSession.device = device;
   toyBleSession.writableChar = writableChar;
+  toyBleSession.allWritableChars = allWritableChars;
   toyBleSession.batteryChar = batteryChar;
   toyBleSession.serviceUuid = serviceUuid;
   toyBleSession.characteristicUuid = characteristicUuid;
   toyBleSession.protocol = resolvedProtocol;
+  toyBleSession.commandFormat = 'auto';
   toyBleSession.lastSentLevel = -1;
   toyBleSession.lastBatteryLevel = batteryLevel;
   toyBleSession.lastRssiDbm = null;
   toyBleSession.lastLatencyMs = linkLatencyMs;
+  toyBleSession.lastCommandAt = null;
+  toyBleSession.lastCommandBytesHex = null;
+  toyBleSession.lastWriteError = writableChar
+    ? null
+    : 'No writable BLE characteristic found. Broadcast-only LoveSpouse toys cannot be controlled directly by browser Web Bluetooth.';
   toyBleSession.linkTransport = 'ble-gatt';
 
   if (typeof device.addEventListener === 'function') {
     device.addEventListener('gattserverdisconnected', () => {
       if (toyBleSession.device === device) {
         toyBleSession.writableChar = null;
+        toyBleSession.allWritableChars = [];
         toyBleSession.batteryChar = null;
         toyBleSession.lastSentLevel = -1;
         toyBleSession.lastRssiDbm = null;
         toyBleSession.lastLatencyMs = null;
+        toyBleSession.lastWriteError = 'Bluetooth link disconnected — reconnect toy.';
         toyBleSession.linkTransport = 'offline';
         emitTelemetrySnapshot();
       }
@@ -807,12 +1042,15 @@ export async function scanAndConnectBluetoothToy(options?: {
 
   const state: ToyConnectionState = {
     connected: true,
+    gattReady: Boolean(writableChar),
     activeToyId: generateToyDocId(cleanCode ? `ls-${cleanCode}` : resolvedName),
     name: resolvedName,
     brand: finalPreset.brandFamily,
     protocol: resolvedProtocol,
+    commandFormat: 'auto',
     serviceUuid: serviceUuid.slice(0, 64),
     characteristicUuid: characteristicUuid.slice(0, 64),
+    availableCharUuids: allWritableChars.map((c) => c.char.uuid),
     companionApp: finalPreset.companionApp,
     equipmentCode: cleanCode || undefined,
     batteryLevel,
@@ -826,9 +1064,12 @@ export async function scanAndConnectBluetoothToy(options?: {
     }),
     linkTransport: 'ble-gatt',
     telemetryUpdatedAt: Date.now(),
+    lastCommandAt: null,
+    lastCommandBytesHex: null,
+    lastWriteError: toyBleSession.lastWriteError,
     statusNote: writableChar
-      ? `Native BLE Ready${cleanCode ? ` · Code #${cleanCode}` : ''} · ${finalPreset.label}`
-      : `BLE Paired${cleanCode ? ` · Code #${cleanCode}` : ''} · Use Remote Relay if toy uses custom app lock`,
+      ? `BLE GATT Ready (${allWritableChars.length} writable char${allWritableChars.length === 1 ? '' : 's'})${cleanCode ? ` · Code #${cleanCode}` : ''}`
+      : `BLE paired, but NO writable GATT channel found (broadcast-only toy needs an ESP32/LS-Buttplug bridge or Love Spouse app)`,
     onlineRegistered: false,
     currentOutput: 0,
   };
@@ -875,6 +1116,7 @@ export async function autoReconnectSavedBleToy(
 
     toyBleSession.device = match;
     toyBleSession.writableChar = discovered.char;
+    toyBleSession.allWritableChars = discovered.allWritableChars;
     toyBleSession.batteryChar = batteryChar;
     toyBleSession.serviceUuid = discovered.serviceUuid;
     toyBleSession.characteristicUuid = discovered.characteristicUuid;
@@ -882,6 +1124,7 @@ export async function autoReconnectSavedBleToy(
     toyBleSession.lastBatteryLevel = batteryLevel;
     toyBleSession.lastRssiDbm = null;
     toyBleSession.lastLatencyMs = linkLatencyMs;
+    toyBleSession.lastWriteError = null;
     toyBleSession.linkTransport = 'ble-gatt';
     attachAdvertisementWatcher(match);
 
@@ -889,12 +1132,15 @@ export async function autoReconnectSavedBleToy(
     emitTelemetrySnapshot();
     return {
       connected: true,
+      gattReady: true,
       activeToyId: generateToyDocId(match.name || preset.brandFamily),
       name: (match.name || preset.brandFamily).slice(0, 48),
       brand: preset.brandFamily,
       protocol: discovered.detectedProtocol,
+      commandFormat: toyBleSession.commandFormat,
       serviceUuid: discovered.serviceUuid.slice(0, 64),
       characteristicUuid: discovered.characteristicUuid.slice(0, 64),
+      availableCharUuids: discovered.allWritableChars.map((c) => c.char.uuid),
       companionApp: preset.companionApp,
       batteryLevel,
       signalRssiDbm: null,
@@ -907,7 +1153,8 @@ export async function autoReconnectSavedBleToy(
       }),
       linkTransport: 'ble-gatt',
       telemetryUpdatedAt: Date.now(),
-      statusNote: `Auto-reconnected · ${preset.label}`,
+      lastWriteError: null,
+      statusNote: `Auto-reconnected (BLE GATT Ready) · ${preset.label}`,
       onlineRegistered: false,
       currentOutput: 0,
     };
@@ -936,14 +1183,20 @@ export function createRemoteRelayToyState(options: {
   toyBleSession.lastBatteryLevel = null;
   toyBleSession.lastRssiDbm = null;
   toyBleSession.lastLatencyMs = null;
+  toyBleSession.lastWriteError = cleanCode
+    ? 'Code saved for relay only — browser Web Bluetooth cannot broadcast raw LoveSpouse advertisement frames directly to physical hardware.'
+    : 'Cloud Relay only — no direct Bluetooth hardware link on this device.';
   const state: ToyConnectionState = {
     connected: true,
+    gattReady: false,
     activeToyId: options.id || generateToyDocId(cleanCode ? `ls-${cleanCode}` : cleanName),
     name: cleanName,
     brand: options.brand.trim().slice(0, 40) || preset.brandFamily,
     protocol: options.protocol,
+    commandFormat: toyBleSession.commandFormat,
     serviceUuid: '',
     characteristicUuid: '',
+    availableCharUuids: [],
     companionApp: (options.companionApp || preset.companionApp).slice(0, 48),
     equipmentCode: cleanCode || undefined,
     batteryLevel: null,
@@ -952,9 +1205,10 @@ export function createRemoteRelayToyState(options: {
     signalQuality: 'relay',
     linkTransport: transport,
     telemetryUpdatedAt: Date.now(),
+    lastWriteError: toyBleSession.lastWriteError,
     statusNote: cleanCode
-      ? `Equipment Code #${cleanCode} Bound · ${preset.label}`
-      : `Relay Active · ${preset.label}`,
+      ? `Relay Only (No Direct BLE) · Code #${cleanCode}`
+      : `Cloud Relay Only (No Direct BLE) · ${preset.label}`,
     onlineRegistered: Boolean(options.onlineRegistered),
     currentOutput: 0,
   };
@@ -983,6 +1237,215 @@ export function createLoveSpouseCodeToyState(options: {
   });
 }
 
+export function connectLoveSpouseNativeAndroid(options?: {
+  equipmentCode?: string;
+  name?: string;
+}): ToyConnectionState {
+  if (!hasNativeAndroidBleAdvertiser()) {
+    throw new Error(
+      'Native Android BLE Advertiser is not available in this browser. Install the updated Watch me Darling Android app or connect an ESP32/LS-Buttplug WebSocket bridge.'
+    );
+  }
+
+  disconnectToyBroadcasterWs();
+  const cleanCode = options?.equipmentCode ? normalizeEquipmentCode(options.equipmentCode) : '';
+  const name =
+    options?.name?.trim().slice(0, 48) ||
+    (cleanCode ? `LoveSpouse #${cleanCode}` : 'LoveSpouse Native BLE');
+
+  toyBleSession.device = null;
+  toyBleSession.writableChar = null;
+  toyBleSession.allWritableChars = [];
+  toyBleSession.batteryChar = null;
+  toyBleSession.serviceUuid = '0000fff0-0000-1000-8000-00805f9b34fb';
+  toyBleSession.characteristicUuid = 'ble-advertise:6DB643CE97FE427C';
+  toyBleSession.protocol = 'lovespouse';
+  toyBleSession.commandFormat = 'lovespouse-adv';
+  toyBleSession.lastSentLevel = -1;
+  toyBleSession.lastBatteryLevel = null;
+  toyBleSession.lastRssiDbm = null;
+  toyBleSession.lastLatencyMs = null;
+  toyBleSession.lastCommandAt = null;
+  toyBleSession.lastCommandBytesHex = null;
+  toyBleSession.lastWriteError = null;
+  toyBleSession.linkTransport = 'ble-advertise';
+
+  const state: ToyConnectionState = {
+    connected: true,
+    gattReady: true,
+    activeToyId: generateToyDocId(cleanCode ? `ls-${cleanCode}` : name),
+    name,
+    brand: 'LoveSpouse',
+    protocol: 'lovespouse',
+    commandFormat: 'lovespouse-adv',
+    serviceUuid: '0000fff0-0000-1000-8000-00805f9b34fb',
+    characteristicUuid: 'ble-advertise:6DB643CE97FE427C',
+    availableCharUuids: [],
+    companionApp: 'Native Android BLE Broadcaster',
+    equipmentCode: cleanCode || undefined,
+    batteryLevel: null,
+    signalRssiDbm: null,
+    linkLatencyMs: null,
+    signalQuality: 'excellent',
+    linkTransport: 'ble-advertise',
+    telemetryUpdatedAt: Date.now(),
+    lastCommandAt: null,
+    lastCommandBytesHex: null,
+    lastWriteError: null,
+    statusNote: `Native Android BLE Broadcaster Ready (0xFFF0 · 6DB643...)${cleanCode ? ` · Code #${cleanCode}` : ''}`,
+    onlineRegistered: false,
+    currentOutput: 0,
+  };
+  saveActiveToyState(state);
+  emitTelemetrySnapshot();
+  return state;
+}
+
+export function disconnectToyBroadcasterWs(): void {
+  if (broadcasterWs) {
+    try {
+      if (broadcasterWs.readyState === WebSocket.OPEN) {
+        broadcasterWs.send(
+          JSON.stringify({
+            type: 'lovespouse',
+            channel: 0,
+            speed: 0,
+            intensity: 0,
+            companyId: 0xfff0,
+            hex: '6DB643CE97FE427CE5157D',
+          })
+        );
+      }
+      broadcasterWs.close();
+    } catch {
+      // Ignore close error
+    }
+    broadcasterWs = null;
+  }
+  broadcasterWsUrl = '';
+  if (toyBleSession.linkTransport === 'ws-bridge') {
+    toyBleSession.linkTransport = 'offline';
+    toyBleSession.lastWriteError = 'Local WebSocket broadcaster disconnected.';
+    emitTelemetrySnapshot();
+  }
+}
+
+export async function connectToyBroadcasterWs(
+  rawUrl: string,
+  equipmentCode?: string
+): Promise<ToyConnectionState> {
+  const trimmed = rawUrl.trim();
+  if (!/^wss?:\/\/.+/i.test(trimmed)) {
+    throw new Error('Enter a valid WebSocket bridge URL starting with ws:// or wss:// (e.g. ws://192.168.1.50:81).');
+  }
+
+  disconnectToyBroadcasterWs();
+
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(trimmed);
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error('Failed to open WebSocket bridge URL.'));
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        ws.close();
+      } catch {
+        // Ignore close error
+      }
+      reject(new Error(`Timed out connecting to ${trimmed}. Ensure the ESP32 / LS-Buttplug bridge is running on the same network.`));
+    }, 6000);
+
+    ws.onopen = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      broadcasterWs = ws;
+      broadcasterWsUrl = trimmed;
+      resolve();
+    };
+
+    ws.onerror = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      reject(
+        new Error(
+          `Could not connect to ${trimmed}. Note: HTTPS pages may require wss:// or a local Chrome allowance for ws:// LAN bridges.`
+        )
+      );
+    };
+
+    ws.onclose = () => {
+      if (broadcasterWs === ws) {
+        broadcasterWs = null;
+        broadcasterWsUrl = '';
+        if (toyBleSession.linkTransport === 'ws-bridge') {
+          toyBleSession.linkTransport = 'offline';
+          toyBleSession.lastWriteError = 'Broadcaster bridge WebSocket closed.';
+          emitTelemetrySnapshot();
+        }
+      }
+    };
+  });
+
+  const cleanCode = equipmentCode ? normalizeEquipmentCode(equipmentCode) : '';
+  const name = cleanCode ? `LoveSpouse #${cleanCode} (Bridge)` : 'LoveSpouse WS Bridge';
+
+  toyBleSession.device = null;
+  toyBleSession.writableChar = null;
+  toyBleSession.allWritableChars = [];
+  toyBleSession.batteryChar = null;
+  toyBleSession.serviceUuid = '0000fff0-0000-1000-8000-00805f9b34fb';
+  toyBleSession.characteristicUuid = trimmed.slice(0, 64);
+  toyBleSession.protocol = 'lovespouse';
+  toyBleSession.commandFormat = 'lovespouse-adv';
+  toyBleSession.lastSentLevel = -1;
+  toyBleSession.lastBatteryLevel = null;
+  toyBleSession.lastRssiDbm = null;
+  toyBleSession.lastLatencyMs = null;
+  toyBleSession.lastCommandAt = null;
+  toyBleSession.lastCommandBytesHex = null;
+  toyBleSession.lastWriteError = null;
+  toyBleSession.linkTransport = 'ws-bridge';
+
+  const state: ToyConnectionState = {
+    connected: true,
+    gattReady: true,
+    activeToyId: generateToyDocId(cleanCode ? `ls-ws-${cleanCode}` : 'ls-ws-bridge'),
+    name,
+    brand: 'LoveSpouse',
+    protocol: 'lovespouse',
+    commandFormat: 'lovespouse-adv',
+    serviceUuid: '0000fff0-0000-1000-8000-00805f9b34fb',
+    characteristicUuid: trimmed.slice(0, 64),
+    availableCharUuids: [],
+    companionApp: 'ESP32 / Local WS Broadcaster',
+    equipmentCode: cleanCode || undefined,
+    batteryLevel: null,
+    signalRssiDbm: null,
+    linkLatencyMs: null,
+    signalQuality: 'excellent',
+    linkTransport: 'ws-bridge',
+    telemetryUpdatedAt: Date.now(),
+    lastCommandAt: null,
+    lastCommandBytesHex: null,
+    lastWriteError: null,
+    statusNote: `WS Broadcaster Connected (${trimmed})`,
+    onlineRegistered: false,
+    currentOutput: 0,
+  };
+  saveActiveToyState(state);
+  emitTelemetrySnapshot();
+  return state;
+}
+
 export async function connectLoveSpouseByEquipmentCode(options: {
   equipmentCode: string;
   attemptBle?: boolean;
@@ -990,6 +1453,11 @@ export async function connectLoveSpouseByEquipmentCode(options: {
   const cleanCode = normalizeEquipmentCode(options.equipmentCode);
   if (cleanCode.length < 3) {
     throw new Error('Enter a valid Love Spouse equipment code number (e.g. 7711, 9857, or your box code).');
+  }
+
+  if (hasNativeAndroidBleAdvertiser()) {
+    const state = connectLoveSpouseNativeAndroid({ equipmentCode: cleanCode });
+    return { state, viaBle: true };
   }
 
   if (options.attemptBle !== false && isToyWebBluetoothSupported()) {
@@ -1009,6 +1477,66 @@ export async function connectLoveSpouseByEquipmentCode(options: {
     state: createLoveSpouseCodeToyState({ equipmentCode: cleanCode }),
     viaBle: false,
   };
+}
+
+export const TOY_COMMAND_FORMAT_OPTIONS: Array<{ id: ToyCommandFormat; label: string; hint: string }> = [
+  { id: 'auto', label: 'Auto (by brand)', hint: 'Picks the default packet format for the paired toy protocol.' },
+  { id: 'lovespouse-adv', label: 'LoveSpouse 11B (6DB643...)', hint: 'Official reverse-engineered LoveSpouse/MuSe broadcast payload.' },
+  { id: 'lovespouse-gatt', label: 'LoveSpouse OEM 6B (55 03)', hint: 'Alternate 6-byte checksum GATT packet for OEM clones.' },
+  { id: 'lovense', label: 'Lovense ASCII (Vibrate:x;)', hint: 'Standard Lovense Remote command format (0..20).' },
+  { id: 'wevibe', label: 'We-Vibe / Satisfyer 8B', hint: '8-byte dual-motor command frame (0..15).' },
+  { id: 'uart', label: 'BLE UART (V:xx;)', hint: 'Nordic UART text format for Svakom/Magic Motion/ESP32.' },
+  { id: 'pwm-2byte', label: 'Generic PWM 2B (01 xx)', hint: 'Universal 2-byte intensity command (0x01, 0..255).' },
+  { id: 'raw-1byte', label: 'Raw 1-Byte (00..FF)', hint: 'Single raw speed byte for simple vibrators.' },
+];
+
+export async function probeToyWriteFormats(
+  onProgress?: (label: string, hex: string, status: 'sent' | 'error', detail?: string) => void
+): Promise<{ succeeded: number; failed: number }> {
+  const ch = toyBleSession.writableChar;
+  if (!ch || !toyBleSession.device?.gatt?.connected) {
+    toyBleSession.lastWriteError =
+      'No live BLE GATT characteristic connected. Pair directly via Bluetooth first (browser cannot broadcast to LoveSpouse advert-only toys).';
+    emitTelemetrySnapshot();
+    throw new Error(toyBleSession.lastWriteError);
+  }
+
+  const formatsToTest: Exclude<ToyCommandFormat, 'auto'>[] = [
+    'lovespouse-adv',
+    'pwm-2byte',
+    'raw-1byte',
+    'lovespouse-gatt',
+    'uart',
+    'lovense',
+    'wevibe',
+  ];
+
+  let succeeded = 0;
+  let failed = 0;
+  for (const fmt of formatsToTest) {
+    const startBytes = buildCommandBytes(70, toyBleSession.protocol, fmt);
+    const hex = bytesToHex(startBytes);
+    try {
+      await writeBytesToToyChar(ch, startBytes);
+      toyBleSession.lastCommandAt = Date.now();
+      toyBleSession.lastCommandBytesHex = hex;
+      toyBleSession.lastWriteError = null;
+      succeeded += 1;
+      onProgress?.(fmt, hex, 'sent');
+      emitTelemetrySnapshot();
+      await new Promise((r) => window.setTimeout(r, 420));
+      const stopBytes = buildCommandBytes(0, toyBleSession.protocol, fmt);
+      await writeBytesToToyChar(ch, stopBytes).catch(() => {});
+      await new Promise((r) => window.setTimeout(r, 120));
+    } catch (err) {
+      failed += 1;
+      const msg = err instanceof Error ? err.message : 'Write rejected by toy';
+      toyBleSession.lastWriteError = `${fmt}: ${msg}`;
+      onProgress?.(fmt, hex, 'error', msg);
+      emitTelemetrySnapshot();
+    }
+  }
+  return { succeeded, failed };
 }
 
 export function dispatchToyPulse(
@@ -1035,9 +1563,54 @@ export function dispatchToyPulse(
   toyBleSession.lastWriteMs = now;
   toyBleSession.lastSentLevel = clamped;
   const protocol = protocolOverride || toyBleSession.protocol || 'generic-ble';
+  const bytes = buildCommandBytes(clamped, protocol, toyBleSession.commandFormat);
+  const hex = bytesToHex(bytes);
+  const speed = intensityToLoveSpouseSpeed(clamped);
 
-  if (toyBleSession.writableChar) {
-    const bytes = buildCommandBytes(clamped, protocol);
+  if (toyBleSession.linkTransport === 'ble-advertise' && hasNativeAndroidBleAdvertiser()) {
+    const bridge = getNativeAndroidBleBridge();
+    try {
+      const ok = isStop
+        ? (() => {
+            bridge?.stopBleAdvertise?.();
+            return true;
+          })()
+        : Boolean(bridge?.broadcastLoveSpouse?.(speed, 0));
+      toyBleSession.lastCommandAt = Date.now();
+      toyBleSession.lastCommandBytesHex = bytesToHex(buildLoveSpouseManufacturerFrame(clamped));
+      toyBleSession.lastWriteError = ok
+        ? null
+        : 'Android BLE advertiser refused broadcast (check Bluetooth is ON and Nearby Devices / Advertise permission is granted).';
+      if (forceSend || !ok) emitTelemetrySnapshot();
+    } catch (err) {
+      toyBleSession.lastWriteError =
+        err instanceof Error ? err.message : 'Native Android BLE broadcast failed.';
+      emitTelemetrySnapshot();
+    }
+  } else if (hasActiveBroadcasterWs() && broadcasterWs) {
+    const frameBytes = buildLoveSpouseManufacturerFrame(clamped);
+    const frameHex = bytesToHex(frameBytes);
+    try {
+      broadcasterWs.send(
+        JSON.stringify({
+          type: 'lovespouse',
+          channel: 0,
+          speed,
+          intensity: clamped,
+          companyId: 0xfff0,
+          hex: frameHex.replace(/\s+/g, ''),
+        })
+      );
+      toyBleSession.lastCommandAt = Date.now();
+      toyBleSession.lastCommandBytesHex = frameHex;
+      toyBleSession.lastWriteError = null;
+      if (forceSend) emitTelemetrySnapshot();
+    } catch (err) {
+      toyBleSession.lastWriteError =
+        err instanceof Error ? err.message : 'Failed to send frame to WebSocket broadcaster bridge.';
+      emitTelemetrySnapshot();
+    }
+  } else if (toyBleSession.writableChar && toyBleSession.device?.gatt?.connected) {
     const writeStart = performance.now();
     toyBleSession.isWriting = true;
     void writeBytesToToyChar(toyBleSession.writableChar, bytes)
@@ -1045,13 +1618,26 @@ export function dispatchToyPulse(
         const elapsed = Math.max(1, Math.round(performance.now() - writeStart));
         const prev = toyBleSession.lastLatencyMs;
         toyBleSession.lastLatencyMs = prev === null ? elapsed : Math.round(prev * 0.65 + elapsed * 0.35);
+        toyBleSession.lastCommandAt = Date.now();
+        toyBleSession.lastCommandBytesHex = hex;
+        toyBleSession.lastWriteError = null;
+        if (forceSend) emitTelemetrySnapshot();
       })
-      .catch(() => {
-        // Ignore transient GATT busy errors
+      .catch((err) => {
+        toyBleSession.lastWriteError =
+          err instanceof Error ? err.message : 'Bluetooth GATT write failed on toy characteristic';
+        emitTelemetrySnapshot();
       })
       .finally(() => {
         toyBleSession.isWriting = false;
       });
+  } else if (forceSend && !isStop) {
+    toyBleSession.lastCommandBytesHex = hex;
+    toyBleSession.lastWriteError =
+      toyBleSession.linkTransport === 'equipment-relay'
+        ? 'No direct BLE radio link: LoveSpouse broadcast toys need the Native Android app, an ESP32/LS-Buttplug WebSocket bridge, or the Love Spouse app.'
+        : 'No live BLE GATT or broadcaster bridge link — connect your toy or WS bridge before testing.';
+    emitTelemetrySnapshot();
   }
 
   if (toyRelaySender) {
@@ -1071,8 +1657,14 @@ export function emergencyStopToy(protocolOverride?: ToyProtocol): void {
 
 export function disconnectBluetoothToy(): void {
   try {
+    getNativeAndroidBleBridge()?.stopBleAdvertise?.();
+  } catch {
+    // Ignore native stop errors
+  }
+  disconnectToyBroadcasterWs();
+  try {
     if (toyBleSession.writableChar) {
-      const stopBytes = buildCommandBytes(0, toyBleSession.protocol);
+      const stopBytes = buildCommandBytes(0, toyBleSession.protocol, toyBleSession.commandFormat);
       void writeBytesToToyChar(toyBleSession.writableChar, stopBytes).catch(() => {});
     }
     if (toyBleSession.device?.gatt?.connected) {
@@ -1083,6 +1675,7 @@ export function disconnectBluetoothToy(): void {
   }
   toyBleSession.device = null;
   toyBleSession.writableChar = null;
+  toyBleSession.allWritableChars = [];
   toyBleSession.batteryChar = null;
   toyBleSession.serviceUuid = '';
   toyBleSession.characteristicUuid = '';
@@ -1090,6 +1683,9 @@ export function disconnectBluetoothToy(): void {
   toyBleSession.lastBatteryLevel = null;
   toyBleSession.lastRssiDbm = null;
   toyBleSession.lastLatencyMs = null;
+  toyBleSession.lastCommandAt = null;
+  toyBleSession.lastCommandBytesHex = null;
+  toyBleSession.lastWriteError = null;
   toyBleSession.linkTransport = 'offline';
   emitTelemetrySnapshot();
   if (typeof window !== 'undefined') {

@@ -19,6 +19,8 @@ import {
 } from '../engines/bluetoothBridge.ts';
 import {
   connectLoveSpouseByEquipmentCode,
+  connectLoveSpouseNativeAndroid,
+  hasNativeAndroidBleAdvertiser,
   isToyWebBluetoothSupported,
   LOVESPOUSE_EQUIPMENT_CODE_PRESETS,
   normalizeEquipmentCode,
@@ -165,7 +167,14 @@ export function DeviceBridgeModal({
     setScanningToy(true);
     try {
       const connected = await scanAndConnectBluetoothToy({ protocolHint, useNameFilters });
-      onToyConnectedGoToVideo(connected);
+      if (connected.gattReady) {
+        onToyConnectedGoToVideo(connected);
+      } else {
+        setToyScanStatus(
+          connected.lastWriteError ||
+            'Bluetooth paired, but NO writable GATT characteristic was found. Broadcast-only LoveSpouse toys need an ESP32/LS-Buttplug bridge or the Love Spouse app.'
+        );
+      }
     } catch (err) {
       setToyScanStatus(
         err instanceof Error
@@ -188,11 +197,24 @@ export function DeviceBridgeModal({
     setEquipmentCode(cleaned);
     setScanningToy(true);
     try {
-      const { state } = await connectLoveSpouseByEquipmentCode({
+      if (hasNativeAndroidBleAdvertiser()) {
+        const nativeState = connectLoveSpouseNativeAndroid({ equipmentCode: cleaned });
+        onToyConnectedGoToVideo(nativeState);
+        return;
+      }
+      const { state, viaBle } = await connectLoveSpouseByEquipmentCode({
         equipmentCode: cleaned,
         attemptBle: true,
       });
-      onToyConnectedGoToVideo(state);
+      if (viaBle && state.gattReady) {
+        onToyConnectedGoToVideo(state);
+      } else {
+        setToyScanStatus(
+          viaBle
+            ? 'Bluetooth paired, but NO writable GATT channel was found. Broadcast-only LoveSpouse toys need the updated Android app, an ESP32/LS-Buttplug WS bridge, or the Love Spouse app.'
+            : `No live BLE link established for code #${cleaned}. Web browsers cannot broadcast raw LoveSpouse advertisement frames — open Online Registry / Relay to connect an ESP32 WS bridge or download the updated Android project.`
+        );
+      }
     } catch (err) {
       setToyScanStatus(
         err instanceof Error

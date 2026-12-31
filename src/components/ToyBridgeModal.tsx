@@ -3,30 +3,47 @@ import {
   Check,
   Cloud,
   CloudOff,
+  Download,
   Radio,
   ShieldCheck,
   Square,
   Trash2,
   Vibrate,
   Waves,
+  Wifi,
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   connectLoveSpouseByEquipmentCode,
+  connectLoveSpouseNativeAndroid,
+  connectToyBroadcasterWs,
   createLoveSpouseCodeToyState,
   createRemoteRelayToyState,
   disconnectBluetoothToy,
+  disconnectToyBroadcasterWs,
   emergencyStopToy,
   generateToyDocId,
+  getBroadcasterWsUrl,
   getToyPresetById,
+  hasActiveBroadcasterWs,
+  hasNativeAndroidBleAdvertiser,
   isToyWebBluetoothSupported,
   LOVESPOUSE_EQUIPMENT_CODE_PRESETS,
   normalizeEquipmentCode,
+  probeToyWriteFormats,
   scanAndConnectBluetoothToy,
+  selectToyWritableCharacteristic,
+  setToyCommandFormat,
+  TOY_COMMAND_FORMAT_OPTIONS,
   TOY_PROTOCOL_PRESETS,
 } from '../engines/toyBridge.ts';
-import type { RegisteredToyRecord, ToyConnectionState, ToyProtocol } from '../types.ts';
+import type {
+  RegisteredToyRecord,
+  ToyCommandFormat,
+  ToyConnectionState,
+  ToyProtocol,
+} from '../types.ts';
 import { ToyTelemetryMeter } from './ToyTelemetryMeter.tsx';
 
 interface ToyBridgeModalProps {
@@ -98,11 +115,15 @@ export function ToyBridgeModal({
   const [activeTab, setActiveTab] = useState<'connect' | 'registry' | 'protocols'>('connect');
   const [selectedProtocol, setSelectedProtocol] = useState<ToyProtocol>('lovespouse');
   const [toyName, setToyName] = useState('LoveSpouse Classic');
+  const [probing, setProbing] = useState(false);
+  const [probeLog, setProbeLog] = useState<string | null>(null);
   const [toyBrand, setToyBrand] = useState('LoveSpouse');
   const [companionApp, setCompanionApp] = useState('Love Spouse App');
   const [equipmentCode, setEquipmentCode] = useState('');
   const [scanning, setScanning] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [bridgeWsUrl, setBridgeWsUrl] = useState(() => getBroadcasterWsUrl() || 'ws://192.168.1.50:81');
+  const [connectingBridge, setConnectingBridge] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -115,11 +136,15 @@ export function ToyBridgeModal({
       setCompanionApp(toy.companionApp);
       setEquipmentCode(toy.equipmentCode || '');
     }
+    const existingWs = getBroadcasterWsUrl();
+    if (existingWs) setBridgeWsUrl(existingWs);
   }, [open, toy.connected, toy.protocol, toy.name, toy.brand, toy.companionApp, toy.equipmentCode]);
 
   if (!open) return null;
 
   const bleSupported = isToyWebBluetoothSupported();
+  const nativeAdvSupported = hasNativeAndroidBleAdvertiser();
+  const wsBridgeActive = hasActiveBroadcasterWs() && toy.linkTransport === 'ws-bridge';
 
   const applyPresetFields = (protocol: ToyProtocol) => {
     const preset = getToyPresetById(protocol);
@@ -156,7 +181,15 @@ export function ToyBridgeModal({
       setToyBrand(next.brand);
       setCompanionApp(next.companionApp);
       if (next.equipmentCode) setEquipmentCode(next.equipmentCode);
-      onToyConnectedGoToVideo(next);
+      if (next.gattReady) {
+        onToyConnectedGoToVideo(next);
+      } else {
+        onUpdateToy(next);
+        setErrorMessage(
+          next.lastWriteError ||
+            'Paired over Bluetooth, but no writable GATT characteristic was found. If this is a LoveSpouse broadcast-only toy, browser Web Bluetooth cannot drive it directly.'
+        );
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Bluetooth scan cancelled or unavailable.';
       setErrorMessage(msg);
@@ -177,7 +210,7 @@ export function ToyBridgeModal({
     setScanning(true);
     try {
       if (attemptBle) {
-        const { state } = await connectLoveSpouseByEquipmentCode({
+        const { state, viaBle } = await connectLoveSpouseByEquipmentCode({
           equipmentCode: cleaned,
           attemptBle: true,
         });
@@ -185,7 +218,16 @@ export function ToyBridgeModal({
         setToyName(state.name);
         setToyBrand(state.brand);
         setCompanionApp(state.companionApp);
-        onToyConnectedGoToVideo(state);
+        if (viaBle && state.gattReady) {
+          onToyConnectedGoToVideo(state);
+        } else {
+          onUpdateToy(state);
+          setErrorMessage(
+            viaBle
+              ? 'Bluetooth paired, but this toy has NO writable GATT channel. Standard LoveSpouse toys listen to raw BLE advertisements (6DB643CE97FE427C) which web browsers cannot broadcast—use an ESP32/LS-Buttplug bridge or the Love Spouse app.'
+              : `Saved code #${cleaned} for relay only (no live Bluetooth link established). Note: browser Web Bluetooth cannot broadcast raw LoveSpouse advertisement frames directly to physical hardware.`
+          );
+        }
       } else {
         const state = createLoveSpouseCodeToyState({
           equipmentCode: cleaned,
@@ -195,7 +237,10 @@ export function ToyBridgeModal({
         setToyName(state.name);
         setToyBrand(state.brand);
         setCompanionApp(state.companionApp);
-        onToyConnectedGoToVideo(state);
+        onUpdateToy(state);
+        setErrorMessage(
+          `Saved code #${cleaned} in Relay-Only mode (no direct Bluetooth link). Physical LoveSpouse toys require either a GATT-compatible bridge or the Love Spouse app to react.`
+        );
       }
     } catch (err) {
       setErrorMessage(
@@ -204,6 +249,61 @@ export function ToyBridgeModal({
     } finally {
       setScanning(false);
     }
+  };
+
+  const handleActivateNativeAdvertiser = () => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const next = connectLoveSpouseNativeAndroid({
+        equipmentCode: equipmentCode || undefined,
+      });
+      setSelectedProtocol('lovespouse');
+      setToyName(next.name);
+      setToyBrand(next.brand);
+      setCompanionApp(next.companionApp);
+      setStatusMessage('Native Android BLE Broadcaster activated. Tap Test to vibrate your LoveSpouse toy.');
+      onToyConnectedGoToVideo(next);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Native Android BLE Broadcaster unavailable.'
+      );
+    }
+  };
+
+  const handleConnectWsBridge = async () => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setConnectingBridge(true);
+    try {
+      const next = await connectToyBroadcasterWs(bridgeWsUrl, equipmentCode || undefined);
+      setSelectedProtocol('lovespouse');
+      setToyName(next.name);
+      setToyBrand(next.brand);
+      setCompanionApp(next.companionApp);
+      setStatusMessage(`Connected to local broadcaster bridge (${bridgeWsUrl.trim()}).`);
+      onToyConnectedGoToVideo(next);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Could not connect to WebSocket broadcaster bridge.'
+      );
+    } finally {
+      setConnectingBridge(false);
+    }
+  };
+
+  const handleDisconnectWsBridge = () => {
+    disconnectToyBroadcasterWs();
+    setStatusMessage('Local WebSocket broadcaster disconnected.');
+    onUpdateToy({
+      ...toy,
+      connected: false,
+      gattReady: false,
+      linkTransport: 'offline',
+      signalQuality: 'offline',
+      statusNote: 'Broadcaster bridge disconnected',
+      currentOutput: 0,
+    });
   };
 
   const handleActivateRelay = (e: React.FormEvent) => {
@@ -368,6 +468,100 @@ export function ToyBridgeModal({
             onRefresh={onRefreshToyTelemetry}
             refreshing={refreshingToyTelemetry}
           />
+
+          {/* Packet Format & Characteristic Troubleshooting (for toys that pair but don't vibrate) */}
+          {toy.connected && (
+            <div className="space-y-2 rounded-xl border border-white/[0.07] bg-[#141118] px-3 py-2.5 text-[11px]">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="toy-cmd-format" className="block text-[10px] text-[#A099A8]">
+                    Command Packet Format
+                  </label>
+                  <select
+                    id="toy-cmd-format"
+                    value={toy.commandFormat || 'auto'}
+                    onChange={(e) => {
+                      const nextFmt = e.target.value as ToyCommandFormat;
+                      setToyCommandFormat(nextFmt);
+                      setProbeLog(`Format switched to ${nextFmt}. Tap Test to verify motor reaction.`);
+                    }}
+                    className="mt-1 h-8 w-full rounded-lg border border-white/10 bg-[#0D0C0F] px-2 text-[11px] text-[#F5F2EE] focus:border-[#E85D75] focus:outline-none"
+                  >
+                    {TOY_COMMAND_FORMAT_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {toy.availableCharUuids && toy.availableCharUuids.length > 1 && (
+                  <div>
+                    <label htmlFor="toy-char-select" className="block text-[10px] text-[#A099A8]">
+                      BLE Write Characteristic ({toy.availableCharUuids.length})
+                    </label>
+                    <select
+                      id="toy-char-select"
+                      value={toy.characteristicUuid}
+                      onChange={(e) => {
+                        selectToyWritableCharacteristic(e.target.value);
+                        setProbeLog(`Switched write char to ${e.target.value.slice(0, 8)}…`);
+                      }}
+                      className="font-mono-tabular mt-1 h-8 w-full rounded-lg border border-white/10 bg-[#0D0C0F] px-2 text-[11px] text-[#F5F2EE] focus:border-[#E85D75] focus:outline-none"
+                    >
+                      {toy.availableCharUuids.map((uuid) => (
+                        <option key={uuid} value={uuid}>
+                          {uuid.slice(0, 8)}…{uuid.slice(-4)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={probing || !toy.gattReady}
+                  onClick={() => {
+                    setProbing(true);
+                    setProbeLog('Probing all 7 command formats… feel which pulse triggers the motor.');
+                    void probeToyWriteFormats((fmt, hex, status, detail) => {
+                      setProbeLog(
+                        status === 'sent'
+                          ? `Sent ${fmt}: ${hex}`
+                          : `Rejected ${fmt}: ${detail || 'error'}`
+                      );
+                    })
+                      .then((res) => {
+                        setProbeLog(
+                          `Probe done: ${res.succeeded} sent, ${res.failed} rejected. Pick the matching format above.`
+                        );
+                      })
+                      .catch((err) => {
+                        setProbeLog(err instanceof Error ? err.message : 'Probe failed.');
+                      })
+                      .finally(() => setProbing(false));
+                  }}
+                  className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border border-[#E8C5A5]/40 bg-[#1B1721] px-2.5 py-1 text-[10px] font-semibold text-[#E8C5A5] hover:bg-[#26202F] disabled:opacity-45 cursor-pointer"
+                >
+                  <Waves className="h-3 w-3" />
+                  <span>{probing ? 'Probing Formats…' : 'Probe All Formats'}</span>
+                </button>
+                {probeLog && (
+                  <span className="font-mono-tabular text-[10px] text-[#A099A8] truncate max-w-full">
+                    {probeLog}
+                  </span>
+                )}
+              </div>
+
+              {!toy.gattReady && (
+                <p className="text-[10px] leading-relaxed text-[#E8C5A5]">
+                  Why isn&apos;t the toy reacting? Most LoveSpouse toys only listen to raw BLE advertisement broadcasts (<span className="font-mono-tabular">6DB643CE97FE427C</span>), which web browsers cannot transmit directly. Use the <span className="font-semibold">LoveSpouse Broadcast Bridge</span> panel below (Native Android app or ESP32 / LS-Buttplug WebSocket bridge) or a direct GATT toy (Lovense, We-Vibe, Satisfyer, Svakom).
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Quick Jump to Toy-Enabled Features */}
@@ -506,9 +700,88 @@ export function ToyBridgeModal({
               </div>
             </div>
 
-            {!bleSupported && (
+            {/* LoveSpouse Real Radio Broadcaster Bridge (Native Android BLE + ESP32/LS-Buttplug WS) */}
+            <div className="rounded-2xl border border-emerald-500/30 bg-[#101815] p-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#F5F2EE]">
+                    LoveSpouse Broadcast Bridge (Real Vibration Fix)
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-[#A099A8]">
+                    Transmits real <span className="font-mono-tabular text-emerald-300">0xFFF0 · 6DB643CE97FE427C</span> BLE advertisement frames so physical LoveSpouse toys react live.
+                  </p>
+                </div>
+                {nativeAdvSupported ? (
+                  <button
+                    type="button"
+                    onClick={handleActivateNativeAdvertiser}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#0B120F] hover:bg-emerald-400 cursor-pointer whitespace-nowrap"
+                  >
+                    <Bluetooth className="h-3.5 w-3.5" />
+                    <span>Activate Native Android BLE Broadcaster</span>
+                  </button>
+                ) : (
+                  <span className="rounded-lg border border-white/10 bg-[#0D0C0F] px-2.5 py-1 text-[10px] font-medium text-[#E8C5A5]">
+                    Browser detected — use Android App or WS Bridge
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <input
+                  id="toy-ws-bridge-url"
+                  type="text"
+                  value={bridgeWsUrl}
+                  onChange={(e) => setBridgeWsUrl(e.target.value)}
+                  placeholder="ws://192.168.1.50:81"
+                  aria-label="Local WebSocket broadcaster bridge URL"
+                  className="font-mono-tabular h-10 min-w-[200px] flex-1 rounded-xl border border-white/10 bg-[#0D0C0F] px-3 text-xs text-[#F5F2EE] placeholder:text-[#6E6778] focus:border-emerald-400 focus:outline-none"
+                />
+                {wsBridgeActive ? (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectWsBridge}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#F47286]/45 bg-[#251319] px-3.5 py-2 text-xs font-semibold text-[#F47286] hover:bg-[#311820] cursor-pointer whitespace-nowrap"
+                  >
+                    <Wifi className="h-3.5 w-3.5" />
+                    <span>Disconnect Bridge</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={connectingBridge}
+                    onClick={() => void handleConnectWsBridge()}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    <Wifi className="h-3.5 w-3.5" />
+                    <span>{connectingBridge ? 'Connecting...' : 'Connect WS Bridge'}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
+                <a
+                  href="/downloads/lovespouse-esp32-bridge.ino"
+                  download
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#0D0C0F] px-3 py-1 font-medium text-[#E8C5A5] hover:border-emerald-400/50 hover:text-[#F5F2EE]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>ESP32 Bridge Firmware (.ino)</span>
+                </a>
+                <a
+                  href="/downloads/watch-me-darling-android-studio.zip"
+                  download
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#0D0C0F] px-3 py-1 font-medium text-[#E8C5A5] hover:border-emerald-400/50 hover:text-[#F5F2EE]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Updated Android Project (.zip)</span>
+                </a>
+              </div>
+            </div>
+
+            {!bleSupported && !nativeAdvSupported && (
               <p className="rounded-xl border border-[#E8C5A5]/25 bg-[#1B1721] px-3.5 py-2.5 text-[11px] text-[#E8C5A5]">
-                This browser does not expose Web Bluetooth (use Chrome or Edge on Android / PC for direct GATT pairing). You can still register your toy online and control it live in Remote Relay mode below.
+                This browser does not expose Web Bluetooth (use Chrome or Edge on Android / PC for direct GATT pairing, or connect the LoveSpouse Broadcast Bridge above).
               </p>
             )}
 

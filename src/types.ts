@@ -82,18 +82,33 @@ export type ToySignalQuality =
 
 export type ToyLinkTransport =
   | 'ble-gatt'
+  | 'ble-advertise'
+  | 'ws-bridge'
   | 'equipment-relay'
   | 'remote-relay'
   | 'offline';
 
+export type ToyCommandFormat =
+  | 'auto'
+  | 'lovespouse-adv'
+  | 'lovespouse-gatt'
+  | 'lovense'
+  | 'wevibe'
+  | 'uart'
+  | 'pwm-2byte'
+  | 'raw-1byte';
+
 export interface ToyConnectionState {
   connected: boolean;
+  gattReady?: boolean;
   activeToyId: string | null;
   name: string;
   brand: string;
   protocol: ToyProtocol;
+  commandFormat?: ToyCommandFormat;
   serviceUuid: string;
   characteristicUuid: string;
+  availableCharUuids?: string[];
   companionApp: string;
   equipmentCode?: string;
   batteryLevel: number | null;
@@ -102,6 +117,9 @@ export interface ToyConnectionState {
   signalQuality?: ToySignalQuality;
   linkTransport?: ToyLinkTransport;
   telemetryUpdatedAt?: number | null;
+  lastCommandAt?: number | null;
+  lastCommandBytesHex?: string | null;
+  lastWriteError?: string | null;
   statusNote: string;
   onlineRegistered: boolean;
   currentOutput: number; // 0..100 live sent intensity

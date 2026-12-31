@@ -91,6 +91,30 @@ function getSignalVisual(toy: ToyConnectionState): {
   const transport =
     toy.linkTransport || (toy.serviceUuid ? 'ble-gatt' : toy.equipmentCode ? 'equipment-relay' : 'remote-relay');
 
+  if (transport === 'ble-advertise') {
+    return {
+      bars: 4,
+      quality: 'excellent',
+      label: 'BLE Adv',
+      metric: 'Android TX',
+      textClass: 'text-emerald-400',
+      barActiveClass: 'bg-emerald-400',
+      Icon: Signal,
+    };
+  }
+
+  if (transport === 'ws-bridge') {
+    return {
+      bars: 4,
+      quality: 'excellent',
+      label: 'WS Bridge',
+      metric: 'ESP32/Local',
+      textClass: 'text-emerald-400',
+      barActiveClass: 'bg-emerald-400',
+      Icon: Signal,
+    };
+  }
+
   if (transport === 'equipment-relay' || transport === 'remote-relay') {
     return {
       bars: 3,
@@ -305,6 +329,37 @@ export function ToyTelemetryMeter({
           )}
         </div>
       </div>
+
+      {/* Honest Hardware Link & Last Command Diagnostics */}
+      {(toy.connected || toy.lastWriteError || toy.lastCommandBytesHex) && (
+        <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-2 text-[10px]">
+          <span
+            className={`font-medium ${
+              toy.gattReady
+                ? 'text-emerald-400'
+                : 'text-amber-400'
+            }`}
+          >
+            {toy.gattReady
+              ? toy.linkTransport === 'ble-advertise'
+                ? 'Hardware Link: Native Android BLE Broadcast'
+                : toy.linkTransport === 'ws-bridge'
+                ? 'Hardware Link: WS Broadcaster Ready'
+                : 'Hardware Link: BLE GATT Ready'
+              : 'No Live BLE Link (Relay / Broadcast-Only)'}
+          </span>
+          {toy.lastCommandBytesHex && (
+            <span className="font-mono-tabular text-[#A099A8] truncate max-w-full">
+              TX: {toy.lastCommandBytesHex}
+            </span>
+          )}
+          {toy.lastWriteError && (
+            <p className="w-full text-[10px] leading-snug text-[#F47286]">
+              {toy.lastWriteError}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }

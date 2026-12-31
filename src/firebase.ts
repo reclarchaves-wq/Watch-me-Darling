@@ -4,11 +4,14 @@ import {
   collection,
   deleteDoc,
   doc,
+  enableNetwork,
   getDoc,
   getDocFromServer,
   getDocs,
   getFirestore,
+  initializeFirestore,
   limit,
+  memoryLocalCache,
   query,
   serverTimestamp,
   setDoc,
@@ -19,7 +22,31 @@ import firebaseConfig from '../firebase-applet-config.json';
 import type { RegisteredToyRecord, ToyProtocol } from './types.ts';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createFirestoreDb() {
+  const databaseId = firebaseConfig.firestoreDatabaseId;
+  if (typeof window === 'undefined') {
+    return getFirestore(app, databaseId);
+  }
+  try {
+    // Force HTTP long-polling in browsers to avoid 10s WebChannel streaming timeouts
+    // caused by preview iframes, proxies, VPNs, or restrictive firewalls.
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: { timeoutSeconds: 20 },
+        localCache: memoryLocalCache(),
+        ignoreUndefinedProperties: true,
+      },
+      databaseId
+    );
+  } catch {
+    return getFirestore(app, databaseId);
+  }
+}
+
+export const db = createFirestoreDb();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
@@ -75,17 +102,55 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function isOfflineFirestoreError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return typeof error === 'string' && /client is offline|could not reach cloud firestore/i.test(error);
+  }
+  const code = (error as { code?: unknown }).code;
+  const message = error instanceof Error ? error.message : String((error as { message?: unknown }).message || '');
+  return (
+    code === 'unavailable' ||
+    /client is offline|could not reach cloud firestore|failed to get document because the client is offline/i.test(
+      message
+    )
+  );
+}
+
+export async function retryFirestoreConnection(): Promise<boolean> {
+  try {
+    await enableNetwork(db);
+    await getDocFromServer(doc(db, 'test', 'connection'));
+    return true;
+  } catch (error) {
+    // Permission-denied proves the backend IS reachable and security rules responded.
+    if (!isOfflineFirestoreError(error)) {
+      return true;
+    }
+    return false;
+  }
+}
+
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (isOfflineFirestoreError(error)) {
+      // Retry once after ensuring network is enabled before surfacing a configuration error.
+      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      const reachable = await retryFirestoreConnection();
+      if (!reachable) {
+        console.error('Please check your Firebase configuration.');
+      }
     }
   }
 }
 
-void testConnection();
+if (typeof window !== 'undefined') {
+  void testConnection();
+}
 
 export function isUserContactVerified(user: User | null): boolean {
   if (!user) return false;
@@ -213,6 +278,9 @@ export async function loadVerifiedUserProfile(
       phoneNumber,
     };
   } catch (error) {
+    if (isOfflineFirestoreError(error)) {
+      return null;
+    }
     handleFirestoreError(error, OperationType.GET, userPath);
   }
 }
@@ -246,7 +314,7 @@ function sanitizeEquipmentCode(raw: unknown): string {
     .slice(0, 24);
 }
 
-export async function listRegisteredToys(user: User): Promise<RegisteredToyRecord[]> {
+export async function listRegisteredToys(user: User): Promise<RegisteredToyRecord[] | null> {
   if (!isUserContactVerified(user)) return [];
   const toysPath = `users/${user.uid}/toys`;
   try {
@@ -287,6 +355,9 @@ export async function listRegisteredToys(user: User): Promise<RegisteredToyRecor
       };
     });
   } catch (error) {
+    if (isOfflineFirestoreError(error)) {
+      return null;
+    }
     handleFirestoreError(error, OperationType.LIST, toysPath);
   }
 }

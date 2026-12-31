@@ -55,6 +55,7 @@ import {
   listRegisteredToys,
   loadVerifiedUserProfile,
   registerToyOnline,
+  retryFirestoreConnection,
   updateRegisteredToyOnline,
   type VerifiedAccountProfile,
 } from './firebase.ts';
@@ -269,35 +270,58 @@ export default function App() {
 
   // Listen to Firebase Auth state & load verified user profile from Firestore
   useEffect(() => {
+    const syncAccountFromCloud = (user: User) => {
+      if (!isUserContactVerified(user)) {
+        setAccountProfile(null);
+        return;
+      }
+      void loadVerifiedUserProfile(user)
+        .then((loaded) => {
+          if (loaded) {
+            setAccountProfile(loaded);
+            setUserName(loaded.displayName);
+          } else if (user.displayName) {
+            setUserName(user.displayName);
+          }
+        })
+        .catch(() => {
+          // Structured error already logged inside loadVerifiedUserProfile
+        });
+      void listRegisteredToys(user)
+        .then((onlineToys) => {
+          // Preserve locally cached toys when Firestore is temporarily unreachable (null).
+          if (!onlineToys) return;
+          setRegisteredToys(onlineToys);
+          saveLocalSavedToys(onlineToys);
+        })
+        .catch(() => {
+          // Structured error already logged inside listRegisteredToys
+        });
+    };
+
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       setAuthReady(true);
-      if (user && isUserContactVerified(user)) {
-        void loadVerifiedUserProfile(user)
-          .then((loaded) => {
-            if (loaded) {
-              setAccountProfile(loaded);
-              setUserName(loaded.displayName);
-            } else if (user.displayName) {
-              setUserName(user.displayName);
-            }
-          })
-          .catch(() => {
-            // Structured error already logged inside loadVerifiedUserProfile
-          });
-        void listRegisteredToys(user)
-          .then((onlineToys) => {
-            setRegisteredToys(onlineToys);
-            saveLocalSavedToys(onlineToys);
-          })
-          .catch(() => {
-            // Structured error already logged inside listRegisteredToys
-          });
+      if (user) {
+        syncAccountFromCloud(user);
       } else {
         setAccountProfile(null);
       }
     });
-    return unsub;
+
+    const handleOnline = () => {
+      const current = auth.currentUser;
+      if (!current) return;
+      void retryFirestoreConnection().then((ok) => {
+        if (ok) syncAccountFromCloud(current);
+      });
+    };
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      unsub();
+      window.removeEventListener('online', handleOnline);
+    };
   }, []);
 
   // Audio-Haptic State
@@ -368,12 +392,19 @@ export default function App() {
       const snap = await pollToyTelemetry(toyRef.current);
       setToy((prev) => ({
         ...prev,
+        gattReady: snap.gattReady,
         batteryLevel: snap.batteryLevel,
         signalRssiDbm: snap.signalRssiDbm,
         linkLatencyMs: snap.linkLatencyMs,
         signalQuality: snap.signalQuality,
         linkTransport: snap.linkTransport,
         telemetryUpdatedAt: snap.telemetryUpdatedAt,
+        lastCommandAt: snap.lastCommandAt,
+        lastCommandBytesHex: snap.lastCommandBytesHex,
+        lastWriteError: snap.lastWriteError,
+        commandFormat: snap.commandFormat,
+        characteristicUuid: snap.characteristicUuid || prev.characteristicUuid,
+        availableCharUuids: snap.availableCharUuids,
       }));
     } finally {
       setRefreshingToyTelemetry(false);
@@ -384,12 +415,19 @@ export default function App() {
     const unsubscribe = subscribeToyTelemetry((snap) => {
       setToy((prev) => ({
         ...prev,
+        gattReady: snap.gattReady,
         batteryLevel: snap.batteryLevel,
         signalRssiDbm: snap.signalRssiDbm,
         linkLatencyMs: snap.linkLatencyMs,
         signalQuality: snap.signalQuality,
         linkTransport: snap.linkTransport,
         telemetryUpdatedAt: snap.telemetryUpdatedAt,
+        lastCommandAt: snap.lastCommandAt,
+        lastCommandBytesHex: snap.lastCommandBytesHex,
+        lastWriteError: snap.lastWriteError,
+        commandFormat: snap.commandFormat,
+        characteristicUuid: snap.characteristicUuid || prev.characteristicUuid,
+        availableCharUuids: snap.availableCharUuids,
       }));
     });
     const interval = window.setInterval(() => {

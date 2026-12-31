@@ -1217,6 +1217,23 @@ async function startServer() {
     return res.sendFile(androidStudioZipPath);
   });
 
+  const esp32BridgePath = path.resolve(downloadsBaseDir, 'lovespouse-esp32-bridge.ino');
+  app.get('/downloads/lovespouse-esp32-bridge.ino', (_req, res) => {
+    if (
+      !esp32BridgePath.startsWith(downloadsBaseDir + path.sep) ||
+      !fs.existsSync(esp32BridgePath)
+    ) {
+      return res.status(404).json({ error: 'ESP32 bridge firmware file not found.' });
+    }
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="lovespouse-esp32-bridge.ino"'
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    return res.sendFile(esp32BridgePath);
+  });
+
   app.get('/.well-known/assetlinks.json', (_req, res) => {
     const prodAssetLinks = path.resolve(__dirname, 'dist/.well-known/assetlinks.json');
     const devAssetLinks = path.resolve(__dirname, 'public/.well-known/assetlinks.json');
